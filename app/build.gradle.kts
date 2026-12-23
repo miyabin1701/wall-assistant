@@ -1,3 +1,4 @@
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -8,6 +9,13 @@ plugins {
 
 // ラジオ本体（src/radio）は公開しない。フォルダが無い時は src/noradio の代替でビルドする
 val hasRadio = file("src/radio/java").isDirectory
+
+// PJSIP（Android 向けにビルドした pjproject）の場所。local.properties の pjsip.dir か、環境変数 PJSIP_DIR で指定する
+val pjsipDir: String = run {
+    val props = Properties()
+    rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { props.load(it) }
+    (props.getProperty("pjsip.dir") ?: System.getenv("PJSIP_DIR") ?: "").trim().replace('\\', '/')
+}
 
 android {
     namespace = "com.radikkoplayer"
@@ -25,6 +33,11 @@ android {
         buildConfigField("boolean", "SHOW_RADIO", "true")
         ndk {
             abiFilters += listOf("arm64-v8a")
+        }
+        externalNativeBuild {
+            cmake {
+                arguments += "-DPJ_ROOT=$pjsipDir"
+            }
         }
     }
 

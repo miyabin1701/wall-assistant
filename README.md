@@ -187,11 +187,27 @@ Home Assistant や FreePBX も使いたい場合は、次のどちらかが手�
 
 ### ソースからビルドする
 
-（準備中: 今は PJSIP の場所がビルド設定に固定されていて、そのままではビルドできません。手順を整えてから書きます）
+電話の部分に [PJSIP](https://www.pjsip.org/)（pjproject）を使っているので、先に PJSIP を Android 向けにビルドしておきます。作者は Windows の Git Bash でビルドしています（Linux・macOS でも同じ手順で動くはずです）。
 
-1. Android Studio（JDK 21）を用意します
-2. PJSIP をビルドします（手順は準備中）
-3. `./gradlew assembleDebug`
+1. **Android Studio を入れます。** SDK Manager で「NDK (Side by side)」と「CMake」も入れます。作者の環境は NDK 29.0.14206865、JDK 21（Android Studio 同梱の JBR）です。
+2. **PJSIP を取ってきてビルドします**（作者は 2.15 の少し後の版で動かしています）。Git Bash などで:
+   ```bash
+   git clone https://github.com/pjsip/pjproject.git
+   cd pjproject
+   git checkout 2.15          # 最新でもたいてい動きます
+   export ANDROID_NDK_ROOT="$LOCALAPPDATA/Android/Sdk/ndk/29.0.14206865"   # 自分の NDK の場所
+   TARGET_ABI=arm64-v8a ./configure-android
+   make dep && make
+   ```
+   設定ファイル（`pjlib/include/pj/config_site.h`）は空のままで構いません。終わると `pjsip/lib/libpjsua2-aarch64-unknown-linux-android.a` などができます。OpenSSL なしでビルドされるので、TLS（暗号化した SIP）は使えません（家の LAN で使う分には困りません）。詳しくは [PJSIP 公式の Android の説明](https://docs.pjsip.org/en/latest/get-started/android/index.html) を見てください。
+3. **このリポジトリの `local.properties` に PJSIP の場所を書きます**（無ければ作ります。Android Studio で開くと `sdk.dir` の行は自動で入ります）:
+   ```properties
+   pjsip.dir=C\:/work/pjproject
+   ```
+   環境変数 `PJSIP_DIR` でも指定できます。指定が無い・ライブラリが見つからない時は、ビルドの最初に「PJSIP location is not set」などのエラーで止まります。
+4. **ビルドします。** `./gradlew assembleDebug`（Android Studio の ▶ でも可）。できた `app/build/outputs/apk/debug/app-debug.apk` を `adb install -r` でタブレットに入れます。
+
+対応しているのは 64 ビットの ARM（arm64-v8a）のタブレットだけです。
 
 ### AI に改造・修正を頼む
 

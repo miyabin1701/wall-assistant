@@ -13,8 +13,15 @@
   - 単体テスト: `./gradlew testDebugUnitTest`
   - 実機に入れる: `adb install -r app/build/outputs/apk/debug/app-debug.apk`
 - `compileSdk 35` / `minSdk 30` / `targetSdk 36`、Kotlin・Jetpack Compose（Material3）、Java/Kotlin のターゲットは 17、ABI は `arm64-v8a` だけ。
-- **PJSIP（2.15）が要る。** `app/src/main/cpp/CMakeLists.txt` の `PJ_ROOT` が作者の PC のパス（`D:/Mytool/pjsip/android/pjproject`）に固定されている。他の環境では、PJSIP を Android（aarch64、NDK）向けにビルドして、`PJ_ROOT` をその場所に直す必要がある（手順は未整備。直すなら環境変数や `local.properties` から読む形にするとよい）。
-- `local.properties`（`sdk.dir`）は各自の環境で作る。コミットしない。
+- **PJSIP（pjproject 2.15 系）を先にビルドしておく必要がある。** 場所は `local.properties` の `pjsip.dir=`（または環境変数 `PJSIP_DIR`）で指定し、`app/build.gradle.kts` が CMake に `-DPJ_ROOT=` で渡す。未指定・ライブラリが無い時は CMake が FATAL_ERROR で止まる。
+- PJSIP のビルド手順（作者の実績: Windows の Git Bash、NDK 29.0.14206865、pjproject `2.15-227-g55964d8e8`、`config_site.h` は空）:
+  ```bash
+  export ANDROID_NDK_ROOT=<Android SDK>/ndk/29.0.14206865
+  TARGET_ABI=arm64-v8a ./configure-android     # 内部で ./aconfigure --host=aarch64-linux-android、APP_PLATFORM は 21 になった
+  make dep && make
+  ```
+  できる物: `pjlib/lib`・`pjlib-util/lib`・`pjnath/lib`・`pjmedia/lib`・`pjsip/lib`・`third_party/lib` の `*-aarch64-unknown-linux-android.a`。`CMakeLists.txt` はこれらを静的リンクして `libpjsip_bridge.so`（`sip_jni.cpp`・`native-lib.cpp`・`pj_android_jni_dev.c`）を作る。OpenSSL なしなので TLS は使えない（SRTP は使える）。PJSIP の版を上げる時は、リンクするライブラリ名の増減と `pjsua` の API の変化に注意。
+- `local.properties`（`sdk.dir`・`pjsip.dir`）は各自の環境で作る。コミットしない。
 
 ## 構成
 

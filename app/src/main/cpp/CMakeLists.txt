@@ -4,7 +4,13 @@ project(pjsipjni)
 # Gradle の externalNativeBuild から毎回ビルドされ、生成された .so は自動で APK に入る。
 # （以前は jniLibs へコピーした手動ビルド品を使っていたが、古い .so が残る原因になったので廃止）
 
-set(PJ_ROOT "D:/Mytool/pjsip/android/pjproject")
+# PJ_ROOT は Gradle から渡す（local.properties の pjsip.dir、または環境変数 PJSIP_DIR）
+if(NOT PJ_ROOT)
+    message(FATAL_ERROR "PJSIP location is not set. Add pjsip.dir=<path to pjproject> to local.properties (or set PJSIP_DIR).")
+endif()
+if(NOT EXISTS "${PJ_ROOT}/pjsip/lib/libpjsua2-aarch64-unknown-linux-android.a")
+    message(FATAL_ERROR "PJSIP libraries not found under ${PJ_ROOT}. Build pjproject for Android arm64 first (see README).")
+endif()
 set(PJ_SUFFIX "aarch64-unknown-linux-android")
 
 add_definitions(-DPJ_IS_LITTLE_ENDIAN=1 -DPJ_IS_BIG_ENDIAN=0)
