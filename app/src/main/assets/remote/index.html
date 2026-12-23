@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ウォールアシスタント 電話</title>
+<style>
+  /* LCARS 風(タブレットの画面と同じ色) */
+  :root { --orange:#ff9966; --peach:#ffcc99; --tan:#ffaa66; --lav:#cc99cc; --purple:#9977aa; --violet:#554477;
+          --blue:#99ccff; --sky:#77aadd; --red:#cc4455; --green:#55cc99; --bg:#000; --panel:#000; --line:#2a2532;
+          --side:150px; --gap:6px; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }   /* main の display:grid に hidden が負けないように */
+  body { margin:0; background:var(--bg); color:#fff;
+         font-family: "Bahnschrift SemiCondensed", "Bahnschrift", "Arial Narrow", "Yu Gothic UI", "Meiryo", sans-serif; }
+  ::-webkit-scrollbar { width:10px; } ::-webkit-scrollbar-thumb { background:var(--violet); border-radius:5px; } ::-webkit-scrollbar-track { background:#000; }
+
+  /* ---- 外枠: 左上と左下のエルボー、上下の帯、左の縦の帯 ---- */
+  .frame { display:grid; grid-template-columns: calc(var(--side) + 40px) 1fr; grid-template-rows: 76px 1fr 56px; min-height:100vh; padding:8px 12px 8px 8px; }
+  .corner { background:var(--orange); position:relative; width:calc(var(--side) + 40px); }
+  .corner::after { content:''; position:absolute; right:0; width:40px; background:#000; }
+  .corner.tl { grid-area:1/1; border-top-left-radius:70px; }
+  .corner.tl::after { top:28px; bottom:0; border-top-left-radius:32px; }
+  .corner.bl { grid-area:3/1; border-bottom-left-radius:60px; background:var(--lav); }
+  .corner.bl::after { top:0; bottom:18px; border-bottom-left-radius:28px; }
+  .topbar, .botbar { display:flex; gap:var(--gap); align-items:center; margin-left:var(--gap); }
+  .topbar { grid-area:1/2; height:28px; align-self:start; }
+  .botbar { grid-area:3/2; height:18px; align-self:end; }
+  .seg { height:100%; background:var(--tan); flex:0 0 60px; }
+  .seg.grow { flex:1; } .seg.b { background:var(--sky); } .seg.p { background:var(--purple); } .seg.l { background:var(--lav); } .seg.pe { background:var(--peach); }
+  .seg.end { flex:0 0 36px; border-radius:0 14px 14px 0; }
+  .botbar .seg.end { border-radius:0 9px 9px 0; }
+  .title { font-size:30px; line-height:28px; color:var(--orange); padding:0 10px; white-space:nowrap; letter-spacing:.06em; font-weight:600; }
+  .clock { font-size:20px; color:var(--peach); padding:0 8px; white-space:nowrap; font-variant-numeric:tabular-nums; letter-spacing:.08em; }
+  .side { grid-area:2/1; width:var(--side); display:flex; flex-direction:column; gap:var(--gap); padding:var(--gap) 0; }
+  .side button { border-radius:0; height:58px; padding:0 10px 6px; display:flex; align-items:flex-end; justify-content:flex-end; gap:8px;
+                 font-size:20px; color:#000; letter-spacing:.06em; }
+  .side button b { font-size:13px; font-weight:400; opacity:.75; margin-right:auto; align-self:flex-end; }
+  .side .c1 { background:var(--orange); } .side .c2 { background:var(--peach); } .side .c3 { background:var(--sky); }
+  .side .c4 { background:var(--lav); } .side .c5 { background:var(--tan); }
+  .side .fill { flex:1; background:var(--purple); min-height:40px; }
+  .side .code { background:var(--violet); color:var(--peach); text-align:right; padding:6px 10px; font-size:14px; letter-spacing:.1em; }
+  .content { grid-area:2/2; padding:10px 4px 16px 0; min-width:0; }
+  @media (max-width: 760px) {
+    .frame { display:block; padding:8px; }
+    .corner, .side, .botbar { display:none; }
+    .topbar { margin:0 0 12px; }
+  }
+
+  main { display:grid; grid-template-columns: minmax(280px, 360px) minmax(300px, 1fr) minmax(280px, 1fr); gap:22px; align-items:start; }
+  @media (max-width: 1250px) { main { grid-template-columns: minmax(280px, 360px) 1fr; } }
+  @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+  .tabs { display:flex; gap:var(--gap); margin-bottom:10px; }
+  .tabs button { flex:1; padding:6px 14px 4px; font-size:18px; text-align:right; border-radius:0; background:var(--violet); color:var(--peach); }
+  .tabs button:first-child { border-radius:18px 0 0 18px; }
+  .tabs button:last-child { border-radius:0 18px 18px 0; }
+  .tabs button.on { background:var(--orange); color:#000; }
+  #search { font-size:17px; padding:7px 12px; margin-bottom:8px; }
+  #list { max-height:62vh; overflow-y:auto; }
+  .item { display:flex; align-items:center; gap:10px; padding:8px 6px; border-bottom:1px solid var(--line); cursor:pointer; }
+  .item:hover { background:#1c1826; box-shadow: inset 6px 0 0 var(--orange); }
+  .item .dir { width:22px; text-align:center; font-size:16px; }
+  .item .dir.missed { color:#ff6666; } .item .dir.in { color:#66dd88; } .item .dir.out { color:var(--blue); } .item .dir.blocked { color:#888; }
+  .item .who { flex:1; min-width:0; }
+  .item .name { font-size:16px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .item .num { font-size:14px; color:#bbb; }
+  .item .when { font-size:13px; color:#999; white-space:nowrap; }
+  .item .lookup { padding:4px 12px 3px; font-size:15px; background:var(--sky); color:#000; border-radius:14px; }
+  .item .callnow { padding:4px 12px 3px; font-size:15px; background:var(--green); color:#000; border-radius:14px; }
+  .tag { font-size:11px; padding:1px 6px; border-radius:6px; margin-left:6px; }
+  .tag.black { background:#663333; } .tag.white { background:#335544; }
+  section { background:var(--panel); padding:0 0 10px; scroll-margin-top:12px; }
+  /* 見出し: 左に丸い札、右へ伸びる帯 */
+  h2 { display:flex; align-items:center; gap:var(--gap); margin:0 0 12px; font-size:22px; color:var(--orange); font-weight:600; letter-spacing:.08em; }
+  h2::before { content:''; flex:0 0 34px; height:28px; background:var(--orange); border-radius:14px 0 0 14px; }
+  h2::after { content:''; flex:1; height:10px; background:var(--violet); border-radius:0 5px 5px 0; }
+  section:nth-of-type(2n) h2 { color:var(--sky); } section:nth-of-type(2n) h2::before { background:var(--sky); }
+  section:nth-of-type(3n) h2 { color:var(--lav); } section:nth-of-type(3n) h2::before { background:var(--lav); }
+  input { width:100%; padding:9px 14px; font-size:24px; background:#000; color:var(--peach); border:2px solid var(--purple); border-radius:0 20px 20px 0; letter-spacing:.06em; font-family:inherit; }
+  input:focus { outline:none; border-color:var(--orange); }
+  .pad { display:grid; grid-template-columns: repeat(3, 1fr); gap:var(--gap); margin:10px 0; }
+  .pad button { border-radius:0; text-align:center; padding:10px 14px 6px; font-size:24px; color:#000; }
+  .pad button:nth-child(3n+1) { background:var(--peach); border-radius:22px 0 0 22px; }
+  .pad button:nth-child(3n+2) { background:var(--lav); }
+  .pad button:nth-child(3n) { background:var(--sky); border-radius:0 22px 22px 0; }
+  button { padding:10px 14px 8px; font-size:20px; border:0; border-radius:22px; background:var(--purple); color:#000; cursor:pointer;
+           font-family:inherit; letter-spacing:.06em; }
+  button:hover { filter:brightness(1.2); }
+  button:active { filter:brightness(.85); }
+  button:disabled { opacity:.35; cursor:default; filter:none; }
+  .row { display:flex; gap:var(--gap); }
+  .row button { flex:1; }
+  .row button:first-child:not(:last-child) { border-radius:22px 0 0 22px; text-align:left; }
+  .row button:last-child:not(:first-child) { border-radius:0 22px 22px 0; text-align:right; }
+  .call { background:var(--green); } .end { background:var(--red); color:#fff; } .ans { background:var(--green); } .rej { background:var(--red); color:#fff; }
+  .line { display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid var(--line); font-size:20px; letter-spacing:.04em; }
+  .st { font-weight:600; }
+  .st.CONFIRMED { color:#ff6666; } .st.HOLD { color:#ffcc33; } .st.INCOMING { color:#66dd88; } .st.CALLING, .st.EARLY, .st.CONNECTING { color:var(--blue); } .st.IDLE { color:#888; }
+  #incoming { display:none; margin-top:12px; padding:14px 14px 14px 22px; border-radius:0 18px 18px 0; background:#0c1f16; border-left:14px solid var(--green); animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { border-left-color:#1d5a40; } }
+  #incoming .num { font-size:28px; margin:4px 0; }
+  #incoming ul { margin:6px 0 10px; padding-left:18px; color:#ccd; font-size:14px; }
+  .muted { color:#999; font-size:13px; }
+  #msg { min-height:1.4em; color:var(--peach); margin-top:8px; }
+  #login { max-width:420px; margin:40px auto; }
+  .drops { display:grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap:12px; }
+  .drop { display:flex; flex-direction:column; gap:6px; padding:16px 18px; border:2px dashed var(--purple); border-left:14px solid var(--purple); border-radius:0 18px 18px 0; cursor:pointer; }
+  .drop b { color:var(--peach); font-size:18px; letter-spacing:.04em; }
+  .drop span { color:#bbb; font-size:13px; }
+  .drop.over { border-color:var(--orange); background:#1c1826; }
+  #sendLog div { font-size:14px; padding:4px 0; border-bottom:1px solid var(--line); }
+  #sendLog .ng { color:#ff6666; }
+</style>
+</head>
+<body>
+<div class="frame">
+<div class="corner tl"></div>
+<header class="topbar">
+  <span class="title">WALL ASSISTANT</span><i class="seg"></i><i class="seg b"></i><i class="seg grow p"></i>
+  <span class="clock" id="clock"></span><i class="seg l end"></i>
+</header>
+<nav class="side">
+  <button class="c1" data-go="secDial"><b>01</b>発信</button>
+  <button class="c2" data-go="secList"><b>02</b>履歴</button>
+  <button class="c3" data-go="secLine"><b>03</b>回線</button>
+  <button class="c4" data-go="security"><b>04</b>防犯</button>
+  <button class="c5" data-go="send"><b>05</b>送信</button>
+  <div class="fill"></div>
+  <div class="code">PHONE 8765</div>
+</nav>
+<div class="content">
+
+<section id="login" hidden>
+  <h2>合言葉（タブレットの「SIP設定」→「PCから操作」に表示）</h2>
+  <input id="tokenInput" autocomplete="off" spellcheck="false">
+  <div class="row" style="margin-top:10px"><button class="call" id="tokenSave">接続</button></div>
+  <div id="loginMsg" class="muted"></div>
+</section>
+
+<main id="app" hidden>
+  <section id="secDial">
+    <h2>発信</h2>
+    <div id="fromRow" class="row" style="margin-bottom:8px; display:none; align-items:center">
+      <span class="muted" style="flex:0 0 auto">発信番号</span>
+      <select id="fromAccount" style="flex:1; padding:8px; font-size:18px; background:#000; color:#fff; border:2px solid var(--purple); border-radius:10px"></select>
+    </div>
+    <input id="number" inputmode="tel" placeholder="番号" autocomplete="off">
+    <div class="pad" id="pad"></div>
+    <div class="row">
+      <button class="call" id="callBtn">📞 発信</button>
+      <button class="end" id="hangupBtn">切断</button>
+    </div>
+    <div id="msg"></div>
+  </section>
+  <section id="secList">
+    <h2>履歴・電話帳</h2>
+    <div class="tabs">
+      <button id="tabHistory" class="on">履歴</button>
+      <button id="tabContacts">電話帳</button>
+    </div>
+    <input id="search" placeholder="名前・番号で絞り込み" autocomplete="off">
+    <div id="list"></div>
+    <p class="muted">クリックで番号欄へ。「発信」ボタンですぐかけます。</p>
+  </section>
+  <section id="secLine">
+    <h2>回線</h2>
+    <div class="line"><span>SIP 登録</span><span id="sip">-</span></div>
+    <div id="lines"></div>
+    <div id="incoming">
+      <div class="muted">着信 <span id="incCh"></span></div>
+      <div class="num" id="incNum"></div>
+      <div id="incHead"></div>
+      <ul id="incDetails"></ul>
+      <div class="row">
+        <button class="ans" id="answerBtn">応答</button>
+        <button class="rej" id="rejectBtn">拒否</button>
+      </div>
+    </div>
+    <p class="muted">通話の音声はタブレットにつないだ Bluetooth ヘッドセットで聞こえます。<br>通話中のテンキーは DTMF（プッシュ音）として送ります。</p>
+    <p class="muted"><a href="#" id="logout" style="color:var(--purple)">合言葉を入れ直す</a></p>
+  </section>
+  <section id="security" style="grid-column: 1 / -1">
+    <h2>防犯</h2>
+    <div class="line"><span>状態</span><span id="secState">-</span></div>
+    <div id="secAlarm" style="display:none; margin:10px 0">
+      <div class="row"><button class="end" id="secStop">警報を止める</button></div>
+    </div>
+    <div style="display:grid; grid-template-columns: minmax(260px, 340px) 1fr; gap:16px; margin-top:10px">
+      <div id="recList" style="max-height:50vh; overflow-y:auto"></div>
+      <video id="recPlayer" controls style="width:100%; max-height:60vh; background:#000; border-radius:12px; display:none"></video>
+    </div>
+  </section>
+  <section id="send" style="grid-column: 1 / -1">
+    <h2>ファイルを送る</h2>
+    <div class="drops">
+      <label class="drop" data-kind="music"><b>🎵 曲（MP3・AAC）</b><span>通常再生の参照フォルダーに保存します。同じ名前の曲は上書きします</span>
+        <input type="file" accept=".mp3,.aac" multiple hidden></label>
+      <label class="drop" data-kind="white"><b>🤍 ホワイトリスト</b><span>CSV・テキスト。安心な番号として着信管理に取り込みます</span>
+        <input type="file" accept=".csv,.txt" hidden></label>
+      <label class="drop" data-kind="black"><b>⛔ ブラックリスト</b><span>CSV・テキスト（FreePBX の書き出しも可）。迷惑番号として取り込みます</span>
+        <input type="file" accept=".csv,.txt" hidden></label>
+    </div>
+    <p class="muted">ここへドラッグ＆ドロップするか、押してファイルを選びます。送った曲は、タブレットで通常再生の画面を開き直すと一覧に出ます。</p>
+    <div id="sendLog"></div>
+  </section>
+</main>
+</div>
+<div class="corner bl"></div>
+<footer class="botbar"><i class="seg pe"></i><i class="seg grow b"></i><i class="seg"></i><i class="seg p end"></i></footer>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let token = '';
+try { token = localStorage.getItem('wa_token') || ''; } catch (e) {}
+let state = null;
+
+const NAMES = { IDLE:'空き', INCOMING:'着信中', CALLING:'発信中', EARLY:'呼出中', CONNECTING:'接続中', CONFIRMED:'通話中', HOLD:'保留中', DISCONNECTED:'切断' };
+
+async function api(path, body) {
+  const opt = { method: body === undefined ? 'GET' : 'POST', headers: { 'X-Token': token } };
+  if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+  const res = await fetch(path, opt);
+  if (res.status === 401) { showLogin('合言葉が違います'); throw new Error('401'); }
+  if (res.status === 429) { showLogin('合言葉を何度も間違えたため1分間ロック中です'); throw new Error('429'); }
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.status);
+  return data;
+}
+
+function showLogin(msg) {
+  $('app').hidden = true; $('login').hidden = false;
+  $('loginMsg').textContent = msg || '';
+  $('tokenInput').value = token; $('tokenInput').focus();
+}
+
+function render(s) {
+  state = s;
+  $('sip').textContent = s.sip + (s.online ? '' : '（ネット切断中）');
+  const multi = (s.accounts || []).length > 1;
+  $('lines').innerHTML = s.channels.map(c => {
+    const remote = (c.remote || '').replace(/^.*<sip:([^@>]+).*$/, '$1');
+    const via = multi && c.status !== 'IDLE' ? ` <span class="muted">[${esc(c.line)}]</span>` : '';
+    return `<div class="line"><span>L${c.channel + 1} ${esc(remote)}${via}</span><span class="st ${c.status}">${NAMES[c.status] || c.status}</span></div>`;
+  }).join('');
+  // 発信番号の選択（2つ以上登録している時だけ）。選んだ番号はこの PC のブラウザが覚える
+  $('fromRow').style.display = multi ? 'flex' : 'none';
+  const opts = (s.accounts || []).map(a => `${a.slot}:${a.label}:${a.status}`).join();
+  if (multi && $('fromAccount').dataset.opts !== opts) {
+    $('fromAccount').dataset.opts = opts;
+    let keep = $('fromAccount').value;
+    try { keep = keep || localStorage.getItem('wa_from') || ''; } catch (e) {}
+    $('fromAccount').innerHTML = s.accounts.map(a =>
+      `<option value="${a.slot}">${esc(a.label)}${a.status === '接続中' ? '' : '（' + esc(a.status) + '）'}</option>`).join('');
+    $('fromAccount').value = keep !== '' && s.accounts.some(a => String(a.slot) === keep) ? keep : String(s.selectedAccount);
+  }
+  const inc = s.incoming && s.channels.some(c => c.status === 'INCOMING') ? s.incoming : null;
+  $('incoming').style.display = inc ? 'block' : 'none';
+  if (inc) {
+    $('incCh').textContent = 'L' + (inc.channel + 1);
+    $('incNum').textContent = inc.number || '番号非通知';
+    $('incHead').textContent = inc.headline;
+    $('incDetails').innerHTML = inc.details.map(d => `<li>${d.replace(/</g, '&lt;')}</li>`).join('');
+  }
+  const busy = s.channels.some(c => c.status !== 'IDLE' && c.status !== 'INCOMING');
+  $('hangupBtn').disabled = !s.channels.some(c => c.status !== 'IDLE');
+  $('callBtn').disabled = busy;
+}
+
+async function poll() {
+  if (!token || !$('login').hidden) return;
+  try { render(await api('/api/status')); } catch (e) { if (e.message !== '401' && e.message !== '429') $('sip').textContent = 'タブレットに接続できません'; }
+}
+
+async function act(path, body, label) {
+  $('msg').textContent = label + '…';
+  try { render(await api(path, body)); $('msg').textContent = label + 'しました'; }
+  catch (e) { $('msg').textContent = label + 'できませんでした: ' + e.message; }
+}
+
+'123456789*0#'.split('').forEach(d => {
+  const b = document.createElement('button'); b.textContent = d;
+  b.onclick = () => {
+    const inCall = state && state.channels.some(c => c.status === 'CONFIRMED');
+    if (inCall) act('/api/dtmf', { digits: d }, 'DTMF ' + d);
+    else { $('number').value += d; $('number').focus(); }
+  };
+  $('pad').appendChild(b);
+});
+
+$('callBtn').onclick = () => {
+  const n = $('number').value.trim(); if (!n) return;
+  const body = { number: n };
+  if ($('fromRow').style.display !== 'none') body.account = Number($('fromAccount').value);
+  act('/api/call', body, n + ' へ発信');
+};
+$('fromAccount').onchange = () => { try { localStorage.setItem('wa_from', $('fromAccount').value); } catch (e) {} };
+$('number').onkeydown = e => { if (e.key === 'Enter') $('callBtn').click(); };
+$('hangupBtn').onclick = () => act('/api/hangup', {}, '切断');
+$('answerBtn').onclick = () => act('/api/answer', {}, '応答');
+$('rejectBtn').onclick = () => act('/api/reject', {}, '拒否');
+$('tokenSave').onclick = () => {
+  token = $('tokenInput').value.trim();
+  try { localStorage.setItem('wa_token', token); } catch (e) {}
+  $('login').hidden = true; $('app').hidden = false; poll();
+};
+$('tokenInput').onkeydown = e => { if (e.key === 'Enter') $('tokenSave').click(); };
+$('logout').onclick = e => { e.preventDefault(); showLogin(''); };
+
+// ---- 履歴・電話帳 ----
+let tab = 'history', historyItems = [], contactItems = [], contactsPermitted = true, wasBusy = false;
+const DIR = { out:['↗','発信'], in:['↙','着信'], missed:['✕','不在'], blocked:['⦸','拒否'] };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+// 発着信日時: 2026/10/26(月) 21:19:05（今年なら年を省く）
+function when(t) {
+  const d = new Date(t), pad = n => String(n).padStart(2, '0');
+  const year = d.getFullYear() === new Date().getFullYear() ? '' : d.getFullYear() + '/';
+  const wd = '日月火水木金土'[d.getDay()];
+  return `${year}${d.getMonth() + 1}/${d.getDate()}(${wd}) ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+async function loadHistory() { try { historyItems = (await api('/api/history')).history; if (tab === 'history') renderList(); } catch (e) {} }
+async function loadContacts() {
+  try { const r = await api('/api/contacts'); contactItems = r.contacts; contactsPermitted = r.permitted; if (tab === 'contacts') renderList(); } catch (e) {}
+}
+
+// 着信時の迷惑判定（確認推奨以上だけ表示）
+const RISK = { 3: ['危険', '#8a2a2a'], 2: ['要注意', '#8a5a1a'], 1: ['確認推奨', '#6b6020'] };
+function renderList() {
+  const q = $('search').value.trim().toLowerCase();
+  const match = (...xs) => !q || xs.some(x => String(x || '').toLowerCase().includes(q));
+  let html = '';
+  if (tab === 'history') {
+    const items = historyItems.filter(h => match(h.name, h.number));
+    html = items.map(h => {
+      const [icon, label] = DIR[h.direction] || ['・', h.direction];
+      const risk = RISK[h.risk];
+      const tag = (h.kind ? `<span class="tag ${h.kind}">${h.kind === 'black' ? '迷惑' : '安心'}</span>` : '') +
+        (risk ? `<span class="tag" style="background:${risk[1]}">⚠${risk[0]}</span>` : '') +
+        (h.line ? `<span class="tag" style="background:#443b4f">${esc(h.line)}</span>` : '');
+      // 要注意（迷惑・勧誘）と危険（詐欺など）は説明の文字色を変える
+      const noteColor = { 3: '#ff6666', 2: '#ffaa55' }[h.risk];
+      const note = h.note ? (noteColor ? `<span style="color:${noteColor}">${esc(h.note)}</span>` : esc(h.note)) : '';
+      const sub = [h.name ? esc(h.number) : '', note].filter(Boolean).join('　');
+      return `<div class="item" data-num="${esc(h.number)}"><span class="dir ${h.direction}" title="${label}">${icon}</span>
+        <div class="who"><div class="name">${esc(h.name || h.number)}${tag}</div>${sub ? `<div class="num">${sub}</div>` : ''}</div>
+        <span class="when">${when(h.time)}</span><button class="lookup" title="JPNumber で調べる">検索</button><button class="callnow">発信</button></div>`;
+    }).join('') || '<p class="muted">履歴はありません</p>';
+  } else {
+    if (!contactsPermitted) html = '<p class="muted">タブレットの「SIP設定」→「PCから操作」で連絡先を「許可する」を押してください。</p>';
+    else {
+      const items = contactItems.filter(c => match(c.name, c.number));
+      html = items.map(c => `<div class="item" data-num="${esc(c.number)}"><span class="dir">👤</span>
+        <div class="who"><div class="name">${esc(c.name)}</div><div class="num">${esc(c.number)} <span class="muted">${esc(c.label)}</span></div></div>
+        <button class="callnow">発信</button></div>`).join('') || '<p class="muted">該当なし</p>';
+    }
+  }
+  $('list').innerHTML = html;
+}
+
+$('list').onclick = e => {
+  const item = e.target.closest('.item'); if (!item) return;
+  $('number').value = item.dataset.num;
+  if (e.target.classList.contains('lookup')) {
+    const n = item.dataset.num.replace(/[^0-9]/g, '');
+    if (n) window.open('https://www.jpnumber.com/searchnumber.do?number=' + n, '_blank', 'noopener');
+    return;
+  }
+  if (e.target.classList.contains('callnow') && !$('callBtn').disabled) $('callBtn').click();
+};
+$('search').oninput = renderList;
+function setTab(t) {
+  tab = t;
+  $('tabHistory').classList.toggle('on', t === 'history');
+  $('tabContacts').classList.toggle('on', t === 'contacts');
+  if (t === 'contacts') loadContacts(); else loadHistory();
+  renderList();
+}
+$('tabHistory').onclick = () => setTab('history');
+$('tabContacts').onclick = () => setTab('contacts');
+
+// 通話が終わったら履歴を取り直す
+const renderStatus = render;
+render = s => {
+  renderStatus(s);
+  const busy = s.channels.some(c => c.status !== 'IDLE');
+  if (wasBusy && !busy) loadHistory();
+  wasBusy = busy;
+};
+
+// ---- 防犯 ----
+let recNames = '';
+async function loadSecurity() {
+  if (!token || !$('login').hidden) return;
+  try {
+    const s = await api('/api/security');
+    $('secState').textContent = !s.enabled ? '使わない' :
+      (s.alarm ? '⚠ 警報中' : s.armed ? '見張り中（暗い）' : '待機中（明るい）') + `　${s.lux.toFixed(1)} lx`;
+    $('secState').style.color = s.alarm ? '#ff6666' : s.armed ? 'var(--peach)' : '#aaa';
+    $('secAlarm').style.display = s.alarm ? 'block' : 'none';
+    const names = s.recordings.map(r => r.name).join();
+    if (names !== recNames) {
+      recNames = names;
+      $('recList').innerHTML = s.recordings.map(r => {
+        const m = r.name.match(/^(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)/);
+        const label = m ? `${+m[2]}/${+m[3]} ${m[4]}:${m[5]}:${m[6]}` : r.name;
+        return `<div class="item" data-rec="${esc(r.name)}"><span class="dir">🎥</span>
+          <div class="who"><div class="name">${label}</div><div class="num">${(r.size / 1048576).toFixed(1)} MB</div></div></div>`;
+      }).join('') || '<p class="muted">録画はありません</p>';
+    }
+  } catch (e) {}
+}
+$('recList').onclick = e => {
+  const item = e.target.closest('.item'); if (!item) return;
+  const v = $('recPlayer');
+  v.src = `/rec/${encodeURIComponent(item.dataset.rec)}?token=${encodeURIComponent(token)}`;
+  v.style.display = 'block'; v.play();
+};
+$('secStop').onclick = async () => { try { await api('/api/security/stop', {}); loadSecurity(); } catch (e) {} };
+
+// ---- ファイルを送る（本文はファイルそのもの。大きな曲もあるので進み具合が出る XHR で送る）----
+function sendLog(text, ng) {
+  const d = document.createElement('div'); d.textContent = text; if (ng) d.className = 'ng';
+  $('sendLog').prepend(d); return d;
+}
+function uploadOne(kind, file) {
+  return new Promise(resolve => {
+    const line = sendLog(`${file.name}: 送信中…`);
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/api/upload?kind=${kind}&name=${encodeURIComponent(file.name)}`);
+    xhr.setRequestHeader('X-Token', token);
+    xhr.upload.onprogress = e => { if (e.lengthComputable) line.textContent = `${file.name}: 送信中 ${Math.floor(e.loaded * 100 / e.total)}%`; };
+    xhr.onload = () => {
+      let data = {}; try { data = JSON.parse(xhr.responseText); } catch (e) {}
+      if (xhr.status === 401) { showLogin('合言葉が違います'); }
+      if (xhr.status !== 200) { line.textContent = `${file.name}: 失敗（${SEND_ERRORS[data.error] || data.error || xhr.status}）`; line.className = 'ng'; }
+      else if (kind === 'music') line.textContent = `${file.name}: 保存しました`;
+      else line.textContent = `${file.name}: 番号 ${data.rows}件（追加 ${data.added}・更新 ${data.updated}・もう一方のリストと重複 ${data.conflicts}）、読めない行 ${data.skipped}件`;
+      resolve();
+    };
+    xhr.onerror = () => { line.textContent = `${file.name}: タブレットに送れませんでした`; line.className = 'ng'; resolve(); };
+    xhr.send(file);
+  });
+}
+const SEND_ERRORS = { 'mp3 / aac only': 'MP3・AAC だけ送れます', 'too large': 'ファイルが大きすぎます',
+  'no music folder': 'タブレットの通常再生で参照フォルダーを選んでください' };
+async function uploadFiles(kind, files) {
+  for (const f of files) await uploadOne(kind, f);   // 1つずつ順に
+  if (kind !== 'music') loadHistory();
+}
+document.querySelectorAll('.drop').forEach(zone => {
+  const kind = zone.dataset.kind, input = zone.querySelector('input');
+  input.onchange = () => { uploadFiles(kind, [...input.files]); input.value = ''; };
+  zone.ondragover = e => { e.preventDefault(); zone.classList.add('over'); };
+  zone.ondragleave = () => zone.classList.remove('over');
+  zone.ondrop = e => { e.preventDefault(); zone.classList.remove('over'); uploadFiles(kind, [...e.dataTransfer.files]); };
+});
+
+// ---- 左の帯のボタン(その欄へ移動)と、上の帯の時計 ----
+document.querySelectorAll('.side button').forEach(b => b.onclick = () => {
+  const el = $(b.dataset.go); if (el && !el.hidden) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (b.dataset.go === 'secList') setTab('history');
+  if (b.dataset.go === 'secDial') $('number').focus();
+});
+function tick() {
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  $('clock').textContent = `${d.getFullYear()}.${p(d.getMonth() + 1)}.${p(d.getDate())}  ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+tick(); setInterval(tick, 1000);
+
+function start() { $('app').hidden = false; poll(); loadHistory(); loadContacts(); loadSecurity(); }
+$('tokenSave').addEventListener('click', () => { loadHistory(); loadContacts(); loadSecurity(); });
+setInterval(loadSecurity, 3000);
+
+if (token) start(); else showLogin('');
+setInterval(poll, 1000);
+setInterval(loadHistory, 30000);
+</script>
+</body>
+</html>
