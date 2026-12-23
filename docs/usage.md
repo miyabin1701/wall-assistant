@@ -12,6 +12,8 @@
 - [音楽の再生](#音楽の再生)
 - [PC から操作](#pc-から操作)
 
+Home Assistant 側で用意するもの（トークン、使うエンティティ、エアコン用スクリプトの例など）は [Home Assistant との連携](home_assistant.md) にまとめています。
+
 ## 画面の切り替え
 
 <img src="../screenshots/04_screen_menu.png" width="670" alt="画面の切り替えメニュー">
@@ -127,7 +129,7 @@
 
 <img src="../screenshots/31_aircon_auto.png" width="420" alt="エアコン自動1"> <img src="../screenshots/31b_aircon_more.png" width="420" alt="エアコン自動2"> <img src="../screenshots/31c_aircon_more.png" width="420" alt="エアコン自動3">
 
-部屋ごとに、Home Assistant の温度センサーと、エアコンを入れる・止めるスクリプトを選びます。
+部屋ごとに、Home Assistant の温度センサーと、エアコンを入れる・止めるスクリプトを選びます（スクリプトの作り方は [Home Assistant との連携](home_assistant.md#エアコン用のスクリプトを作る)）。
 
 - **1段階目（1回入れる）**: 室温がこの温度を越えた時に1回だけ入れます。自分で消したら、温度が戻ってまた越えるまで入れません。
 - **2段階目・危険（入れ直す）**: この温度を越えている間は、消されても一定時間ごと（15・30・60分）に入れ直します。留守中のペットや機器を守るためです。「危険温度の自動も24時間止める」で一時的に止められます。

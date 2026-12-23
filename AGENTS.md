@@ -1,0 +1,53 @@
+# AGENTS.md — AI コーディングツール向けの引き継ぎ資料
+
+このファイルは、Claude Code・ChatGPT（Codex）などの AI がこのリポジトリを改造・修正する時に最初に読むための資料です。人向けの説明は [README.md](README.md) と [docs/](docs/) にあります。
+
+## このアプリ
+
+ウォールアシスタント: 壁に掛けた Android タブレットで、時計・天気・雨雲レーダー、SIP 電話（ひかり電話・FreePBX・IP 電話）、迷惑電話の判定、防犯の見張り、エアコンの自動運転、Home Assistant の操作をこなすアプリ。ユーザーは日本語話者。**画面の文字・コメント・説明書は日本語**で書く。
+
+## ビルド
+
+- JDK 21（Android Studio 同梱の JBR で可）。`JAVA_HOME` を JDK 21 にしてから:
+  - ビルド: `./gradlew assembleDebug` → `app/build/outputs/apk/debug/app-debug.apk`
+  - 単体テスト: `./gradlew testDebugUnitTest`
+  - 実機に入れる: `adb install -r app/build/outputs/apk/debug/app-debug.apk`
+- `compileSdk 35` / `minSdk 30` / `targetSdk 36`、Kotlin・Jetpack Compose（Material3）、Java/Kotlin のターゲットは 17、ABI は `arm64-v8a` だけ。
+- **PJSIP（2.15）が要る。** `app/src/main/cpp/CMakeLists.txt` の `PJ_ROOT` が作者の PC のパス（`D:/Mytool/pjsip/android/pjproject`）に固定されている。他の環境では、PJSIP を Android（aarch64、NDK）向けにビルドして、`PJ_ROOT` をその場所に直す必要がある（手順は未整備。直すなら環境変数や `local.properties` から読む形にするとよい）。
+- `local.properties`（`sdk.dir`）は各自の環境で作る。コミットしない。
+
+## 構成
+
+- `applicationId` は `com.wallassistant`、ソースのパッケージ（`namespace`）は `com.radikkoplayer`。**namespace は変えないこと**（JNI の関数名 `Java_com_radikkoplayer_...` に入っている）。
+- ラジオ機能は公開していない。`app/build.gradle.kts` の `hasRadio` は `src/radio/java` があるかで決まり、公開版では無いので `src/noradio/java/.../RadioStub.kt`（入口だけの代替）が使われる。`BuildConfig.HAS_RADIO` で分岐できる。ラジオの部分を作り直したり、ラジオ配信サービスの非公開 API を使うコードを足したりしないこと。
+- 主なファイル（`app/src/main/java/com/radikkoplayer/`）:
+  - `MainActivity.kt` 起動・権限・各機能の開始。`UnifiedPlaybackUI.kt` 上の「画面:」メニューと画面の切り替え
+  - 時計・天気: `WeatherApiClient.kt`（気象庁）、`JmaNowcastTiles.kt`・`RadarMapRenderer.kt`（雨雲レーダー。観測だけで予報は読まない）
+  - 電話: `sip/`（`SipManager.kt` が中心、`SipSettingsScreen.kt` 設定、`CallFilter.kt` 迷惑判定、`IncomingCallInspector.kt`、`SipConnectionService.kt`（Android の Telecom 連携、ヘッドセットのボタン））、ネイティブは `app/src/main/cpp/`（`sip_jni.cpp` など）
+  - 着信履歴・リスト: `CallManagerScreen.kt`、`CallDatabaseHelper.kt`
+  - Home Assistant: `data/weather/HomeAssistant.kt`（REST API の呼び出しはここに集める）、`HaPanelPane.kt`、`HomeAssistantSettingsPane.kt`
+  - エアコン: `climate/`、防犯: `security/`
+  - PC から操作: `remote/RemoteControlServer.kt`（NanoHTTPD、ポート 8765）、画面は `app/src/main/assets/remote/index.html`
+  - 時刻再生: `TimedPlaybackPane.kt`（Documents/play/timed/HH_MM の音声を鳴らす）
+- 設定は SharedPreferences（`home_assistant`・`sip_connection`・`security`・`auto_climate`・`remote_control` など）。新しい設定もこの形で、画面から変えられるようにする。
+
+## 決まりごと
+
+- 壁に掛けて**何か月も付けっぱなし**で動かすアプリ。止まらないこと・勝手に戻ること（再起動後の自動起動、通信が切れた後の再接続）を優先する。メモリやハンドルを増やし続けない。
+- 着信を取りこぼさないことが一番大事。電話まわりの変更は、着信・応答・切断・保留・ヘッドセットのボタンを実機で確かめるまで「できた」と言わない。
+- ネットワーク処理は IO スレッドで（`withContext(Dispatchers.IO)`）。Compose の画面から直接通信しない。
+- 既存のファイルの書き方（日本語のコメント、命名）に合わせる。
+- 変更したら少なくとも `./gradlew assembleDebug testDebugUnitTest` が通ることを確かめる。判定ロジック（`CallFilter` など）を変えたら `app/src/test` に単体テストを足す。
+
+## 安全のこと（変えないで）
+
+- **PC から操作の窓口は家の LAN からだけ受け付ける**（`isLanAddress`）。合言葉（トークン）が無い要求は断る。外からつながるようにする変更はしない。
+- **鍵の解錠はタブレットごとの許可（既定は不可）がある時だけ**（`HomeAssistant.unlockAllowed`）。この確認を外さない。
+- Home Assistant のトークン・SIP のパスワードを、ログ・画面・PC 操作の API・エクスポートに出さない。
+- 設定画面の暗証番号（`SettingsPin`）を迂回する入口を作らない。
+- 防犯の検知中は画面を点けない・前に出さない（光ると場所が分かるため）。
+- 実在の個人の電話番号・住所・家の IP・アカウント名をソースや説明書に書かない。例は `1001`、`192.168.0.20`、東京駅の座標などを使う。
+
+## 説明書
+
+画面や動きを変えたら、`README.md`・`docs/usage.md`・`docs/home_assistant.md` の該当箇所も直す。スクリーンショットは `screenshots/` に置き、個人情報（番号・名前・家の位置）が写っていないか確かめる。
