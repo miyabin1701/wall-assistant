@@ -33,14 +33,16 @@
 
 ## 時計・天気・雨雲レーダー
 
-<img src="../screenshots/01_clock_weather.png" width="420" alt="時計画面"> <img src="../screenshots/02_clock_radar_wide.png" width="420" alt="雨雲レーダー">
+<img src="../screenshots/01_clock_weather.png" width="420" alt="時計画面"> <img src="../screenshots/02b_radar.png" width="420" alt="雨雲レーダー">
 
 - どの画面でも、1分間さわらないと時計画面になります（時間は設定で10秒〜1時間に変えられます）。画面にさわると元の画面に戻ります。
 - 時計画面には、今日の天気・最高/最低気温・降水確率（気象庁）と、Home Assistant から読んだ室温・湿度を出します。Home Assistant の鍵を設定していれば、右上に鍵の状態も出します。
 - 時計と雨雲レーダーが10秒ごとに入れ替わります。雨雲は「広い範囲」と「近く」を交互に出します。
 - 広い範囲を出す時は、直近1時間の雨雲の動きを約7秒で流してから、最新の雨雲で止まります。
 
-<video src="../screenshots/51_clock_radar_cycle.mp4" autoplay loop muted playsinline width="670"></video>
+<img src="../screenshots/50_radar_animation.gif" width="670" alt="雨雲の動き">
+
+時計と雨雲が入れ替わる様子は [動画（MP4、60秒）](../screenshots/51_clock_radar_cycle.mp4) で見られます。
 
 ### 位置と Home Assistant の設定（「時計・HA設定」の画面）
 

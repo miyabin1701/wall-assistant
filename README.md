@@ -3,9 +3,11 @@
 壁に掛けたままの Android タブレットを、家の「据え置き端末」にするアプリです。
 ふだんは時計・天気・雨雲レーダーを表示し、家の電話（SIP）の受け答え、迷惑電話の判定、夜の見張り、エアコンの自動運転、玄関の鍵の確認をこなします。PC のブラウザから電話をかけることもできます。
 
-<img src="screenshots/01_clock_weather.png" width="420" alt="時計画面"> <img src="screenshots/02_clock_radar_wide.png" width="420" alt="雨雲レーダー">
+<img src="screenshots/01_clock_weather.png" width="420" alt="時計画面"> <img src="screenshots/02b_radar.png" width="420" alt="雨雲レーダー">
 
-<video src="screenshots/50_radar_animation.mp4" autoplay loop muted playsinline width="670"></video>
+<img src="screenshots/50_radar_animation.gif" width="670" alt="雨雲の動き（直近1時間を約7秒で）">
+
+（画面の写真・動画は位置を東京駅にして撮ったものです）
 
 > [!NOTE]
 > 個人が自宅用に作ったアプリを公開しているものです。動作を確かめた端末は2機種だけです（[動作確認](#動作確認)）。
