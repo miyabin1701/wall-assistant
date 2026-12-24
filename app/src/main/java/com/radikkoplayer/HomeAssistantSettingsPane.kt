@@ -183,6 +183,27 @@ fun HomeAssistantSettingsPane(onUserInteraction: () -> Unit) {
             },
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6699CC))
         ) { Text("保存") }
+
+        Divider(color = Color(0x33FFFFFF))
+        AppVersionInfo()
+    }
+}
+
+/**
+ * アプリの版。不具合の報告で、元の版か改造版かを見分けるために出す。
+ * コミットしていない変更があるソースからビルドした時は「改造版」と出る（build.gradle.kts で決める）。
+ * 改造しても、この表示は消さないこと
+ */
+@Composable
+fun AppVersionInfo() {
+    val b = com.radikkoplayer.BuildConfig.VERSION_NAME
+    val commit = com.radikkoplayer.BuildConfig.GIT_COMMIT
+    val date = com.radikkoplayer.BuildConfig.BUILD_DATE
+    Text("アプリの版", color = Color(0xFFFFCC99), fontSize = 20.sp)
+    Text("ウォールアシスタント $b（コミット $commit、ビルド $date）", color = Color.White, fontSize = 15.sp)
+    if (com.radikkoplayer.BuildConfig.GIT_MODIFIED) {
+        Text("改造版: 元のソースから変更してビルドしています。不具合は、元の版でも起きるか確かめてから報告してください。",
+            color = Color(0xFFFF9966), fontSize = 15.sp)
     }
 }
 

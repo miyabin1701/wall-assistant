@@ -1,4 +1,5 @@
 import java.util.Properties
+import java.time.LocalDate
 
 plugins {
     id("com.android.application")
@@ -17,6 +18,17 @@ val pjsipDir: String = run {
     (props.getProperty("pjsip.dir") ?: System.getenv("PJSIP_DIR") ?: "").trim().replace('\\', '/')
 }
 
+// どの版からビルドしたか（設定画面に出す）。報告された不具合が元の版か改造版かを見分けるため
+fun gitOut(vararg args: String): String? = try {
+    val p = ProcessBuilder("git", *args).directory(rootDir).redirectErrorStream(true).start()
+    val out = p.inputStream.bufferedReader().readText().trim()
+    if (p.waitFor() == 0) out else null
+} catch (e: Exception) { null }
+val gitCommit = gitOut("rev-parse", "--short", "HEAD") ?: "unknown"
+// コミットしていない変更があれば「改造版」（git が無い・zip で取った場合も、元の版か分からないので改造版扱い）
+val gitModified = gitOut("status", "--porcelain")?.isNotEmpty() ?: true
+val buildDate = LocalDate.now().toString()
+
 android {
     namespace = "com.radikkoplayer"
     compileSdk = 35
@@ -29,6 +41,9 @@ android {
         versionCode = 1
         versionName = "1.0"
         buildConfigField("boolean", "HAS_RADIO", hasRadio.toString())
+        buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
+        buildConfigField("boolean", "GIT_MODIFIED", gitModified.toString())
+        buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
         // ラジオを画面の切り替えメニューに出すか。今は組み込んだまま出さない（画面写真・説明書づくりの間）。出す時は true
         buildConfigField("boolean", "SHOW_RADIO", "true")
         ndk {
