@@ -67,6 +67,16 @@ fun HomeAssistantSettingsPane(onUserInteraction: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("時計画面", color = Color(0xFFFFCC99), fontSize = 26.sp)
+        var analogClock by remember { mutableStateOf(com.radikkoplayer.ui.ClockStyleSetting.analog(context)) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("時計の形", color = Color.White, fontSize = 18.sp)
+            FilterChip(selected = !analogClock, onClick = {
+                onUserInteraction(); analogClock = false; com.radikkoplayer.ui.ClockStyleSetting.setAnalog(context, false)
+            }, label = { Text("デジタル") })
+            FilterChip(selected = analogClock, onClick = {
+                onUserInteraction(); analogClock = true; com.radikkoplayer.ui.ClockStyleSetting.setAnalog(context, true)
+            }, label = { Text("アナログ") })
+        }
         var radarAlways by remember { mutableStateOf(RadarDisplaySetting.always(context)) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("雨雲レーダー", color = Color.White, fontSize = 18.sp)

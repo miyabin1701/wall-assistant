@@ -36,6 +36,7 @@
   - エアコン: `climate/`、防犯: `security/`
   - PC から操作: `remote/RemoteControlServer.kt`（NanoHTTPD、ポート 8765）、画面は `app/src/main/assets/remote/index.html`
   - 時刻再生: `TimedPlaybackPane.kt`（Documents/play/timed/HH_MM の音声を鳴らす）
+  - 通常再生: `NormalPlaybackPane.kt`。かるた練習（払いで一時停止・リモコン/手拍子/自動で再開・曲間の待ち）は `practice/`（判定 `TapDetector.kt` は単体テストあり、リモコンは `MainActivity.dispatchKeyEvent` から `KarutaRemote`）
 - 設定は SharedPreferences（`home_assistant`・`sip_connection`・`security`・`auto_climate`・`remote_control` など）。新しい設定もこの形で、画面から変えられるようにする。
 
 ## 決まりごと

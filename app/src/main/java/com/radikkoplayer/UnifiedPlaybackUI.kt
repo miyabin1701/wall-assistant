@@ -117,6 +117,8 @@ import androidx.compose.ui.unit.Dp
 
 // 🖼️ 描画用 Canvas
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.geometry.Offset
 //import androidx.compose.ui.graphics.Color
 //import androidx.compose.ui.graphics.drawscope.drawCircle
@@ -1084,7 +1086,8 @@ fun ClockScreen(
     weather: WeatherInfo?,             // null: 未取得
     weatherError: Boolean,             // true: 取得失敗
     modifier: Modifier = Modifier.fillMaxSize(),
-    indoor: List<com.radikkoplayer.data.weather.IndoorReading>? = null   // null なら自分で Home Assistant から取る
+    indoor: List<com.radikkoplayer.data.weather.IndoorReading>? = null,   // null なら自分で Home Assistant から取る
+    manageImmersive: Boolean = true   // false: 呼び出し側が全画面を管理(レーダーと交互の時、出入りのたびに画面がずれないように)
 ) {
     val time = remember { mutableStateOf(currentTimeAsString()) }
     val ownIndoor = remember { mutableStateOf<List<com.radikkoplayer.data.weather.IndoorReading>>(emptyList()) }
@@ -1093,8 +1096,8 @@ fun ClockScreen(
     val activity = context as? Activity
 
     DisposableEffect(Unit) {
-        activity?.setImmersiveMode(true)
-        onDispose { activity?.setImmersiveMode(false) }
+        if (manageImmersive) activity?.setImmersiveMode(true)
+        onDispose { if (manageImmersive) activity?.setImmersiveMode(false) }
     }
 
     LaunchedEffect(Unit) {
@@ -1124,6 +1127,11 @@ fun ClockScreen(
             .padding(horizontal = 32.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
+        // 時計の形（設定の「時計画面」で選ぶ）。アナログは左に丸い時計、右に日付と天気を縦に並べる
+        val analog = remember { ClockStyleSetting.analog(context) }
+        if (analog) {
+            AnalogClockLayout(date.value, weather, indoorRows)
+        } else
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
 
             // 🕒 時刻
@@ -1212,7 +1220,7 @@ fun ClockScreen(
                     )
                 }
             }
-        }
+                }
         // 鍵の状態（Home Assistant で選んだ鍵がある時だけ）
         LockBadges(Modifier.align(Alignment.TopEnd))
     }
@@ -1398,6 +1406,12 @@ fun WeatherAwareClockScreen(
     onExit: () -> Unit
 ) {
     var showRadar by remember { mutableStateOf(false) }
+    // 全画面はここで持つ。時計とレーダーの切り替えで外すと、上のバーが出入りして画面が上下にずれる
+    val immersiveActivity = LocalContext.current as? Activity
+    DisposableEffect(Unit) {
+        immersiveActivity?.setImmersiveMode(true)
+        onDispose { immersiveActivity?.setImmersiveMode(false) }
+    }
     // 今回出すのが詳細か。この画面は作り直されることがあるので、交互の状態は RadarCache 側で持つ
     var radarDetail by remember { mutableStateOf(false) }
 
@@ -1488,7 +1502,8 @@ fun WeatherAwareClockScreen(
 //                weatherError = false
                 weather = weatherState.value,
                 weatherError = (weatherState.value == null),
-                indoor = indoorState.value
+                indoor = indoorState.value,
+                manageImmersive = false
             )
         }
     }
@@ -3025,3 +3040,108 @@ fun safeExitApp(context: Context, playbackManager: PlaybackManager) {
     exitProcess(0)
 }
 
+/** 時計画面の形の設定（"digital" / "analog"）。雨雲レーダーの設定と同じ保存先 */
+object ClockStyleSetting {
+    private const val PREFS = "clock_display"
+    private const val KEY = "clock_style"
+    fun analog(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "digital") == "analog"
+    fun setAnalog(context: Context, value: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY, if (value) "analog" else "digital").apply()
+    }
+}
+
+/** アナログ時計の画面：左に丸い時計、右に日付と天気（横長の画面向け） */
+@Composable
+private fun AnalogClockLayout(
+    date: String,
+    weather: WeatherInfo?,
+    indoorRows: List<com.radikkoplayer.data.weather.IndoorReading>
+) {
+    Row(
+        modifier = Modifier.fillMaxSize(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(32.dp)
+    ) {
+        AnalogClockFace(Modifier.fillMaxHeight().aspectRatio(1f))
+        val place1 = indoorRows.getOrNull(0)
+        val line: @Composable (String, Float, Color) -> Unit = { text, size, color ->
+            Text(text, fontSize = size.sp, color = color, maxLines = 1)
+        }
+        Column(
+            modifier = Modifier.weight(1f).padding(top = 56.dp),   // 上は鍵の表示と重ならないよう空ける
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            line(date, 44f, Color(0xFFAAAAAA))
+            Spacer(Modifier.height(8.dp))
+            @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+            Text(
+                text = "🌤 ${weather?.condition?.replace('　', ' ')?.replace(Regex(" +"), " ")?.trim() ?: "--"}",
+                fontSize = 36.sp, color = Color.White, maxLines = 1,
+                modifier = Modifier.fillMaxWidth().basicMarquee(
+                    iterations = Int.MAX_VALUE, initialDelayMillis = 2_000, repeatDelayMillis = 3_000,
+                    spacing = androidx.compose.foundation.MarqueeSpacing(120.dp), velocity = 60.dp
+                )
+            )
+            val gray = Color(0xFFAAAAAA)
+            line("🌞 ${weather?.tempMax ?: "--"}°C  ❄️ ${weather?.tempMin ?: "--"}°C", 32f, gray)
+            line("☔ 降水: ${weather?.pop ?: "--"}%", 32f, gray)
+            line(place1?.let { "🌡️ ${it.label}: ${it.temp?.let { t -> "%.1f".format(t) } ?: "--"}°C" }
+                ?: "🌡️ 屋外: ${weather?.tempNow?.let { "%.1f".format(it) } ?: "--"}°C", 32f, gray)
+            line(place1?.let { "💧 湿度: ${it.humidity?.let { h -> "%.0f".format(h) } ?: "--"}%" }
+                ?: "💧 湿度: ${weather?.humidity ?: "--"}%", 32f, gray)
+            line("データ提供: ${weather?.provider?.name ?: "--"}", 18f, Color(0xFF666666))
+        }
+    }
+}
+
+/** 丸いアナログ時計。秒針は1秒ずつ動かす（なめらかに回すより電池を使わない） */
+@Composable
+private fun AnalogClockFace(modifier: Modifier) {
+    var now by remember { mutableStateOf(LocalTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = LocalTime.now()
+            delay(1000L - now.nano / 1_000_000)
+        }
+    }
+    val face = Color(0xFFDDDDDD)
+    val accent = Color(0xFFFF9966)   // 秒針（LCARS のオレンジ）
+    Canvas(modifier.padding(8.dp)) {
+        val r = size.minDimension / 2f
+        val c = center
+        fun at(angleDeg: Float, len: Float) = Offset(
+            c.x + len * kotlin.math.sin(Math.toRadians(angleDeg.toDouble())).toFloat(),
+            c.y - len * kotlin.math.cos(Math.toRadians(angleDeg.toDouble())).toFloat()
+        )
+        drawCircle(Color(0xFF888888), radius = r * 0.98f, center = c, style = androidx.compose.ui.graphics.drawscope.Stroke(width = r * 0.04f))
+        // 目盛り（5分ごとは太く長く）
+        for (i in 0 until 60) {
+            val big = i % 5 == 0
+            drawLine(
+                if (big) face else Color(0xFFAAAAAA),
+                start = at(i * 6f, r * (if (big) 0.86f else 0.92f)), end = at(i * 6f, r * 0.97f),
+                strokeWidth = r * (if (big) 0.045f else 0.02f),
+                cap = androidx.compose.ui.graphics.StrokeCap.Round
+            )
+        }
+        // 数字
+        val paint = android.graphics.Paint().apply {
+            isAntiAlias = true; color = android.graphics.Color.rgb(0xEE, 0xEE, 0xEE); isFakeBoldText = true
+            textSize = r * 0.17f; textAlign = android.graphics.Paint.Align.CENTER
+        }
+        for (h in 1..12) {
+            val p = at(h * 30f, r * 0.72f)
+            drawContext.canvas.nativeCanvas.drawText(h.toString(), p.x, p.y + paint.textSize * 0.36f, paint)
+        }
+        val sec = now.second
+        val min = now.minute + sec / 60f
+        val hour = (now.hour % 12) + min / 60f
+        val round = androidx.compose.ui.graphics.StrokeCap.Round
+        drawLine(face, at(hour * 30f + 180f, r * 0.1f), at(hour * 30f, r * 0.5f), strokeWidth = r * 0.085f, cap = round)
+        drawLine(face, at(min * 6f + 180f, r * 0.1f), at(min * 6f, r * 0.78f), strokeWidth = r * 0.06f, cap = round)
+        drawLine(accent, at(sec * 6f + 180f, r * 0.15f), at(sec * 6f, r * 0.88f), strokeWidth = r * 0.022f, cap = round)
+        drawCircle(accent, radius = r * 0.05f, center = c)
+    }
+}

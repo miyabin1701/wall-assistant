@@ -2,6 +2,7 @@
 package com.radikkoplayer.ui
 
 import android.content.Context
+import kotlinx.coroutines.launch
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
@@ -161,16 +162,74 @@ fun NormalPlaybackPane(
     var index by remember { mutableStateOf(-1) }
     var playing by remember { mutableStateOf(playbackManager.isPlaying("normal")) }
 
+    // ---- かるた練習（払いで一時停止・リモコン/手拍子/自動で再開・曲間の待ち）。設定は practice/KarutaPractice.kt ----
+    var karuta by remember { mutableStateOf(com.radikkoplayer.practice.KarutaSettings.load(context)) }
+    var showKaruta by remember { mutableStateOf(false) }
+    var paused by remember { mutableStateOf(false) }
+    var pendingNext by remember { mutableStateOf(false) }   // 曲間の待ち中に止めた（再開したら次の曲から）
+    var pausedAt by remember { mutableStateOf(0L) }
+    var gapEndsAt by remember { mutableStateOf<Long?>(null) }
+    var autoResumeAt by remember { mutableStateOf<Long?>(null) }
+    val scope = rememberCoroutineScope()
+    var gapJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var autoJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val doubleTap = remember { com.radikkoplayer.practice.DoubleTap() }
+
+    fun cancelPracticeTimers() {
+        gapJob?.cancel(); gapJob = null; gapEndsAt = null
+        autoJob?.cancel(); autoJob = null; autoResumeAt = null
+    }
+
     fun playAt(i: Int) {
         val t = order.getOrNull(i) ?: return
         index = i
         playing = true
+        paused = false
+        pendingNext = false
+        cancelPracticeTimers()
         playbackManager.play("normal", t.uri.toString())
     }
 
     // ランダムの並び（1曲目固定なら先頭はそのまま、残りだけ混ぜる）
     fun shuffledTracks(): List<AudioTrack> =
         if (fixedFirst && tracks.size > 1) listOf(tracks[0]) + tracks.drop(1).shuffled() else tracks.shuffled()
+
+    /** 次の曲へ（最後ならループか停止） */
+    fun advance() {
+        when {
+            index + 1 < order.size -> playAt(index + 1)
+            uiState.loop -> { order = if (uiState.random) shuffledTracks() else tracks; playAt(0) }
+            else -> { playing = false; index = -1; cancelPracticeTimers(); playbackManager.stop("normal") }
+        }
+    }
+
+    fun resumePractice() {
+        if (!paused) return
+        paused = false
+        autoJob?.cancel(); autoJob = null; autoResumeAt = null
+        if (pendingNext) { pendingNext = false; advance() } else playbackManager.resume("normal")
+    }
+
+    /** 自動再開の数え始め（止まっている間にもう一度払ったら数え直す） */
+    fun scheduleAutoResume() {
+        autoJob?.cancel(); autoJob = null; autoResumeAt = null
+        if (!karuta.autoResume) return
+        val ms = karuta.autoResumeSec * 1000L
+        autoResumeAt = System.currentTimeMillis() + ms
+        autoJob = scope.launch { kotlinx.coroutines.delay(ms); autoJob = null; autoResumeAt = null; resumePractice() }
+    }
+
+    fun pausePractice() {
+        if (!playing || paused) return
+        paused = true
+        pausedAt = System.currentTimeMillis()
+        doubleTap.reset()
+        if (gapJob != null) {
+            gapJob?.cancel(); gapJob = null; gapEndsAt = null
+            pendingNext = true
+        } else playbackManager.pause("normal")
+        scheduleAutoResume()
+    }
 
     fun startFrom(first: AudioTrack?) {
         if (tracks.isEmpty()) return
@@ -182,11 +241,13 @@ fun NormalPlaybackPane(
         RadioSession.updateStationPlayTimeAndSwitch("")   // ラジオ再生中なら止める
         playbackManager.registerSource("normal", 1) { event ->
             if (event != "ended") return@registerSource
-            when {
-                index + 1 < order.size -> playAt(index + 1)
-                uiState.loop -> { order = if (uiState.random) shuffledTracks() else tracks; playAt(0) }
-                else -> { playing = false; index = -1; playbackManager.stop("normal") }
-            }
+            // 曲間の待ち: 次の曲があれば決めた秒数おいてから
+            val gap = karuta.gapSec
+            if (gap > 0 && (index + 1 < order.size || uiState.loop)) {
+                gapJob?.cancel()
+                gapEndsAt = System.currentTimeMillis() + gap * 1000L
+                gapJob = scope.launch { kotlinx.coroutines.delay(gap * 1000L); gapJob = null; gapEndsAt = null; advance() }
+            } else advance()
         }
         playAt(if (first == null) 0 else order.indexOf(first).coerceAtLeast(0))
     }
@@ -216,6 +277,67 @@ fun NormalPlaybackPane(
         }
     }
 
+    // マイク: 払い・手拍子を使う設定で、再生中か練習設定を開いている間だけ（通話中は除く）
+    val sipChannels by com.radikkoplayer.sip.SipManager.channels.collectAsState()
+    val inCall = sipChannels.any { it.status != "IDLE" }
+    val micWanted = !inCall && karuta.usesMic && (playing || showKaruta)
+    DisposableEffect(micWanted) {
+        if (micWanted) com.radikkoplayer.practice.KarutaListener.start(context, "normal")
+        onDispose { com.radikkoplayer.practice.KarutaListener.stop("normal") }
+    }
+    LaunchedEffect(karuta.sensitivityDb) {
+        com.radikkoplayer.practice.KarutaListener.sensitivityDb = karuta.sensitivityDb.toDouble()
+    }
+    LaunchedEffect(Unit) {
+        com.radikkoplayer.practice.KarutaListener.taps.collect { t ->
+            if (!playing || showKaruta) return@collect          // 設定画面では試しだけ
+            if (!paused) {
+                if (karuta.slapPause) pausePractice()
+            } else if (t - pausedAt >= 2500) {                  // 止めた直後の続けての払いは無視
+                if (karuta.clap && doubleTap.onTap(t)) resumePractice()
+                else scheduleAutoResume()
+            }
+        }
+    }
+    // 出だしを欠けさせない: 練習中（一時停止・曲間も）は聞こえない音を流して音の出口を起こしておく
+    val keepWanted = !inCall && playing && karuta.keepAlive
+    DisposableEffect(keepWanted) {
+        if (keepWanted) {
+            val out = com.radikkoplayer.playback.PlaybackOutput.get(context, "normal")
+            com.radikkoplayer.practice.SilenceKeeper.start(
+                com.radikkoplayer.playback.PlaybackOutput.device(context, out)
+                    ?: com.radikkoplayer.playback.PlaybackOutput.device(context, com.radikkoplayer.playback.PlaybackOutput.SPEAKER)
+            )
+        }
+        onDispose { com.radikkoplayer.practice.SilenceKeeper.stop() }
+    }
+    // リモコン: 押すたびに一時停止・再開
+    DisposableEffect(karuta.remote, playing) {
+        com.radikkoplayer.practice.KarutaRemote.handler =
+            if (karuta.remote && playing) ({ if (paused) resumePractice() else pausePractice() }) else null
+        onDispose { com.radikkoplayer.practice.KarutaRemote.handler = null }
+    }
+    // 残り秒数の表示
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(gapEndsAt, autoResumeAt) {
+        while (gapEndsAt != null || autoResumeAt != null) { nowMs = System.currentTimeMillis(); kotlinx.coroutines.delay(250) }
+    }
+    fun secsLeft(at: Long) = ((at - nowMs + 999) / 1000).coerceAtLeast(0)
+    val practiceStatus = when {
+        !playing -> null
+        paused && autoResumeAt != null -> "一時停止中\n再開まで ${secsLeft(autoResumeAt!!)} 秒"
+        paused -> "一時停止中"
+        gapEndsAt != null -> "次まで ${secsLeft(gapEndsAt!!)} 秒"
+        else -> null
+    }
+    if (showKaruta) {
+        com.radikkoplayer.practice.KarutaSettingsDialog(
+            settings = karuta,
+            onChange = { karuta = it; com.radikkoplayer.practice.KarutaSettings.save(context, it) },
+            onDismiss = { showKaruta = false },
+        )
+    }
+
     Row(
         modifier = Modifier
             .fillMaxSize()
@@ -227,7 +349,16 @@ fun NormalPlaybackPane(
             isRandom = uiState.random,
             isLoop = uiState.loop,
             onPlay = { onUserInteraction(); startFrom(null) },
-            onStop = { onUserInteraction(); playbackManager.stop("normal"); playing = false; index = -1 },
+            onStop = {
+                onUserInteraction()
+                cancelPracticeTimers(); paused = false; pendingNext = false
+                playbackManager.stop("normal"); playing = false; index = -1
+            },
+            isPaused = paused,
+            onPauseResume = { onUserInteraction(); if (paused) resumePractice() else pausePractice() },
+            practiceOn = karuta.slapPause || karuta.remote || karuta.clap || karuta.autoResume || karuta.gapSec > 0 || karuta.keepAlive,
+            practiceStatus = practiceStatus,
+            onOpenPractice = { onUserInteraction(); showKaruta = true },
             onToggleRandom = {
                 uiState = uiState.copy(random = !uiState.random)
                 // 再生中なら、今の曲はそのまま、まだ鳴っていない残りだけを並べ替える（オンで混ぜる・オフで PLAYLIST の順）
@@ -340,7 +471,11 @@ fun NormalPlaybackPane(
                             browse = g
                             browseTracks = uiState.referenceFolderUri?.let { loadAudioTracks(context, it, g.docId) } ?: emptyList()
                         }
-                        i == 0 -> browse = null
+                        i == 0 -> {
+                            browse = null
+                            // 後からフォルダーを足しても出るよう、戻るたびに読み直す
+                            groups = uiState.referenceFolderUri?.let { loadTrackGroups(context, it) } ?: emptyList()
+                        }
                         i == 1 -> addTracks(browseTracks)
                         else -> browseTracks.getOrNull(i - 2)?.let { addTracks(listOf(it)) }
                     }
@@ -362,6 +497,7 @@ fun NormalPlaybackPane(
                 },
                 onClearPlaylist = {
                     onUserInteraction()
+                    cancelPracticeTimers(); paused = false; pendingNext = false
                     if (playing) { playbackManager.stop("normal"); playing = false }
                     index = -1
                     order = emptyList()
@@ -479,7 +615,12 @@ fun NormalLeftButtons(
     onToggleRandom: () -> Unit,
     onToggleLoop: () -> Unit,
     isFixedFirst: Boolean = false,
-    onToggleFixedFirst: () -> Unit = {}
+    onToggleFixedFirst: () -> Unit = {},
+    isPaused: Boolean = false,
+    onPauseResume: () -> Unit = {},
+    practiceOn: Boolean = false,
+    practiceStatus: String? = null,
+    onOpenPractice: () -> Unit = {},
 ) {
 
     Column(
@@ -517,18 +658,13 @@ fun NormalLeftButtons(
 
         Spacer(Modifier.height(24.dp))
 
-        // ■ PLAY ボタン
-        val playColor =
-            if (isPlaying) LcarsColors.buttonOffGray   // 再生中は押せない
-            else LcarsColors.channelPurple             // 再生可能
-
+        // ■ PLAY ボタン（再生中は一時停止・再開）
         PhoneSideButton(
-            label = "再生 ▶",
-            backgroundColor = playColor,
+            label = when { !isPlaying -> "再生 ▶"; isPaused -> "再開 ▶"; else -> "一時停止 ⏸" },
+            backgroundColor = if (isPaused) LcarsColors.channelHighlight else LcarsColors.channelPurple,
             width = 150.dp,
-            enabled = !isPlaying
         ) {
-            if (!isPlaying) onPlay()
+            if (!isPlaying) onPlay() else onPauseResume()
         }
 
         Spacer(Modifier.height(12.dp))
@@ -570,6 +706,23 @@ fun NormalLeftButtons(
             width = 150.dp
         ) {
             onToggleFixedFirst()
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // ■ かるた練習の設定（払いで一時停止・再開の方法・曲間の待ち）
+        PhoneSideButton(
+            label = "練習設定",
+            backgroundColor = if (practiceOn) LcarsColors.channelHighlight else LcarsColors.buttonOffGray,
+            width = 150.dp,
+            height = 48.dp,
+        ) {
+            onOpenPractice()
+        }
+
+        practiceStatus?.let {
+            Spacer(Modifier.height(10.dp))
+            Text(it, color = LcarsColors.channelHighlight, fontSize = 22.sp, lineHeight = 26.sp)
         }
     }
 }

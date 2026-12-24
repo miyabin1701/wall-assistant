@@ -160,6 +160,12 @@ class MainActivity : FragmentActivity() {
     }
 
 
+    /** かるた練習中のリモコン（シャッターリモコンの音量キーなど）を、音量操作の前に受け取る */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (com.radikkoplayer.practice.KarutaRemote.dispatch(event)) return true
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
         ScreenSaverManager.resetTimer()   // ← ジョグ/マウス/スクロールも抑止
 
