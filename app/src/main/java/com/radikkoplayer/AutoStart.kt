@@ -27,6 +27,11 @@ object AutoStart {
     private const val KEY_ENABLED = "enabled"
     private const val CHANNEL = "auto_start"
     private const val NOTIFY_ID = 7
+    private const val KEY_LEFT_AT = "left_for_other_app_at"
+    /** 待ち受けが立ち上げ直された時、画面を前に出すまで待つ時間 */
+    private const val REOPEN_DELAY_MS = 60_000L
+    /** 自分でほかのアプリへ移った後、画面を前に戻さない時間 */
+    private const val LEFT_GRACE_MS = 3 * 60_000L
 
     fun isEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, true)
@@ -69,8 +74,36 @@ object AutoStart {
             Log.i(TAG, "$reason: 自動起動は OFF なので画面は出さない")
             return
         }
-        Log.i(TAG, "$reason: 画面を前に出す")
-        openScreen(context)
+        // すぐには出さない。「応答していません」で閉じた直後などに、設定などを触る間を与える
+        Log.i(TAG, "$reason: ${REOPEN_DELAY_MS / 1000} 秒後に画面を前に出す")
+        reopenLater(context.applicationContext, reason, REOPEN_DELAY_MS)
+    }
+
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun reopenLater(context: Context, reason: String, delayMs: Long) {
+        handler.postDelayed({
+            if (com.radikkoplayer.sip.IncomingCallNotifier.activityVisible) {
+                Log.i(TAG, "$reason: もう画面が出ているので何もしない")
+                return@postDelayed
+            }
+            // 自分でほかのアプリへ移った直後なら、その間は待つ
+            val left = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_LEFT_AT, 0L)
+            val rest = left + LEFT_GRACE_MS - System.currentTimeMillis()
+            if (rest > 0) {
+                Log.i(TAG, "$reason: ほかのアプリを使っているので ${rest / 1000} 秒後にもう一度見る")
+                reopenLater(context, reason, rest)
+                return@postDelayed
+            }
+            Log.i(TAG, "$reason: 画面を前に出す")
+            openScreen(context)
+        }, delayMs)
+    }
+
+    /** 使う人が自分でほかのアプリ（設定など）へ移った時刻を残す。その後しばらくは画面を前に戻さない */
+    fun markLeftForOtherApp(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(KEY_LEFT_AT, System.currentTimeMillis()).apply()
     }
 
     private fun openScreen(context: Context) {

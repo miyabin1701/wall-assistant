@@ -120,6 +120,12 @@ class MainActivity : FragmentActivity() {
         com.radikkoplayer.security.SecurityWatch.userTouched()
     }
 
+    /** 使う人の操作でほかの画面へ移る時（アプリ一覧・最近使ったアプリ・ほかのアプリを開く）。着信や警報で呼ばれた画面切り替えでは来ない */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        AutoStart.markLeftForOtherApp(this)
+    }
+
     override fun onPause() {
         super.onPause()
         com.radikkoplayer.sip.IncomingCallNotifier.activityVisible = false
