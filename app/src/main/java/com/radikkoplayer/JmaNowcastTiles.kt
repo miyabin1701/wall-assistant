@@ -19,7 +19,7 @@ import java.net.URL
  *
  * - 気象庁ホームページの雨雲の動きで使われているタイル（公開APIではないので失敗時は RainViewer へ戻す）
  * - 256px、偶数ズーム（4/6/8/10）のみ。奇数ズームは透明画像が返る
- * - 表示時は「出典：気象庁ホームページ」を入れること
+ * - 表示時は「出典：気象庁ホームページ」と、地図に重ねて加工したことを入れること（公共データ利用規約）
  */
 object JmaNowcastTiles {
     private const val TAG = "JmaNowcast"
@@ -27,7 +27,7 @@ object JmaNowcastTiles {
     private const val FRAME_CHECK_MS = 2 * 60 * 1000L   // 観測は5分毎なので2分毎に新フレームを確認
     const val TILE_SIZE = 256
     const val MAX_ZOOM = 10
-    const val ATTRIBUTION = "出典：気象庁ホームページ"
+    const val ATTRIBUTION = "出典：気象庁ホームページ　加工（地図に重ねて）して作成"
 
     private data class Frame(val basetime: String, val validtime: String)
 

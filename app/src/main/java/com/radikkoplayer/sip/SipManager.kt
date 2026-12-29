@@ -275,16 +275,18 @@ object SipManager {
             _status.value = "初期化完了"
             updateSipLineState()
             startWatchdog()
-            // ネットワークが戻ったらすぐ登録し直す（待っていると次の再試行まで最大30秒かかる）
+            // ネットワークが戻ったか IP が変わったら、すぐ登録し直す（待っていると次の再試行まで最大30秒かかる）
+            val reRegister = Runnable {
+                if (lastAccounts.isNotEmpty()) {
+                    Log.i(TAG, "network back / ip changed -> re-register")
+                    _status.value = "再接続中..."
+                    nativeHandleIpChange()
+                }
+            }
             com.radikkoplayer.NetworkMonitor.addListener { online ->
                 if (online) {
-                    mainHandler.postDelayed({
-                        if (lastAccounts.isNotEmpty()) {
-                            Log.i(TAG, "network back -> re-register")
-                            _status.value = "再接続中..."
-                            nativeHandleIpChange()
-                        }
-                    }, 1500)   // DHCP / 経路が落ち着くのを少し待つ
+                    mainHandler.removeCallbacks(reRegister)   // 復帰と IP の変化が続けて来たら 1 回にまとめる
+                    mainHandler.postDelayed(reRegister, 1500)   // DHCP / 経路が落ち着くのを少し待つ
                 } else {
                     _status.value = "ネット切断中"
                     updateSipLineState()

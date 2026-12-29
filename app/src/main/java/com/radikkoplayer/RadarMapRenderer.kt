@@ -198,10 +198,11 @@ fun RadarMapRenderer(detail: Boolean = false) {
             }
         }
     }
-        // 雨雲データの出典（見えている範囲の右下）
-        if (attribution.isNotEmpty()) {
+        // 雨雲データと地図の出典（見えている範囲の右下）
+        if (current != null || anim != null) {
             androidx.compose.material3.Text(
-                attribution,
+                listOf(attribution, MAP_ATTRIBUTION).filter { it.isNotEmpty() }.joinToString("\n"),
+                textAlign = androidx.compose.ui.text.style.TextAlign.End,
                 color = androidx.compose.ui.graphics.Color(0xFF333333),
                 fontSize = androidx.compose.ui.unit.TextUnit(13f, androidx.compose.ui.unit.TextUnitType.Sp),
                 modifier = Modifier
@@ -340,6 +341,9 @@ private fun drawCrossLines(canvas: Canvas, width: Int, height: Int) {
     canvas.drawLine(0f, height / 2f, width.toFloat(), height / 2f, paint)
     canvas.drawLine(width / 2f, 0f, width / 2f, height.toFloat(), paint)
 }
+
+/** 下に敷く地図の出典（地理院タイルは出典の表示が要る） */
+private const val MAP_ATTRIBUTION = "地図：国土地理院（地理院タイル）"
 
 /** 国土地理院タイルを描画 */
 private suspend fun drawBaseMapTiles(
