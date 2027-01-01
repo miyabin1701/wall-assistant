@@ -15,6 +15,8 @@ data class SecuritySettings(
     val alarmEnabled: Boolean = true,    // false なら録画と通知だけ（誤報の様子見用）
     val darkScreen: Boolean = true,      // 見張り中は暗い時計だけにする（ただの時計に見せ、明るく光って目立たないように）
     val nightBrightness: Float = 0.03f,  // そのときの画面の明るさ（0〜1）
+    val nightClock: Boolean = false,     // 見張り（防犯）を使わなくても、部屋が暗い間は暗い時計だけにする
+    val luxEntity: String = "",          // 明るさを測る HA のセンサー（空ならこのタブレットの照度センサー）
     val disarmPin: String = ""           // 警報を止める暗証番号（空なら黒い画面の長押しだけで止まる）
 ) {
     companion object {
@@ -34,6 +36,8 @@ data class SecuritySettings(
                 p.getBoolean("alarm_enabled", true),
                 p.getBoolean("dark_screen", true),
                 p.getFloat("night_brightness", 0.03f),
+                p.getBoolean("night_clock", false),
+                p.getString("lux_entity", "").orEmpty(),
                 p.getString("disarm_pin", "").orEmpty()
             )
         }
@@ -51,6 +55,8 @@ data class SecuritySettings(
                 .putBoolean("alarm_enabled", s.alarmEnabled)
                 .putBoolean("dark_screen", s.darkScreen)
                 .putFloat("night_brightness", s.nightBrightness)
+                .putBoolean("night_clock", s.nightClock)
+                .putString("lux_entity", s.luxEntity)
                 .putString("disarm_pin", s.disarmPin)
                 .apply()
         }

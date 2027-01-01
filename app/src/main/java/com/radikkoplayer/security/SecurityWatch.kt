@@ -45,6 +45,8 @@ object SecurityWatch {
     private const val TAG = "SecurityWatch"
     private const val RATE = 16_000
     private const val FRAME = 320            // 20ms
+    private const val HA_POLL_MS = 15_000L   // HA のセンサーを読む間隔
+    private const val HA_MAX_FAILS = 8       // 続けてこの回数読めなければ明るい扱い（約2分）
     private const val DARK_HOLD_MS = 30_000L // この時間暗いままなら見張り開始
     private const val COOLDOWN_MS = 30_000L
     private const val NOTIFY_ID = 300
@@ -56,6 +58,8 @@ object SecurityWatch {
     val lux = _lux.asStateFlow()
     private val _armed = MutableStateFlow(false)       // 暗くて見張っている
     val armed = _armed.asStateFlow()
+    private val _dark = MutableStateFlow(false)        // 部屋が暗い状態が続いている（防犯を使わない時の暗い時計用）
+    val dark = _dark.asStateFlow()
     private val _level = MutableStateFlow(GlassBreakDetector.Frame(-90.0, 0.0, -70.0))
     val level = _level.asStateFlow()                   // 設定画面のレベル表示用
     private val _alarm = MutableStateFlow(false)       // 警報中（解除待ち）
@@ -75,6 +79,15 @@ object SecurityWatch {
         scope.launch { _preview.value = true; kotlinx.coroutines.delay(20_000); _preview.value = false }
     }
 
+    // 「暗い部屋での表示」: 画面はそのままで明るさだけ下げる
+    private val _dimPreview = MutableStateFlow(false)
+    val dimPreview = _dimPreview.asStateFlow()         // 設定画面から暗さを試す
+    fun previewDim() {
+        scope.launch { _dimPreview.value = true; kotlinx.coroutines.delay(20_000); _dimPreview.value = false }
+    }
+    val dimmed = MutableStateFlow(false)               // 今、明るさを下げている（雨雲レーダーが地図を暗い色にする）
+    val radarShown = MutableStateFlow(false)           // 雨雲レーダーを出している（その間だけ少し明るくする）
+
     /** 設定画面を開いている間は明るくても聞く（感度調整用） */
     @Volatile var monitorForSettings = false
 
@@ -82,26 +95,61 @@ object SecurityWatch {
     private var appContext: Context? = null
     private var settings = SecuritySettings()
     private var sensorRegistered = false
-    private var darkSince = 0L
+    private val darkSwitch = DarkSwitch(DARK_HOLD_MS)
+    private var haJob: kotlinx.coroutines.Job? = null   // HA のセンサーを読みに行く処理
+    private var haEntity = ""
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    // 照度センサーは値が変わった時しか知らせてこない。真っ暗のまま変わらなくても切り替わるよう、時間が来たら見直す
+    private val darkRecheck = Runnable { if (sensorRegistered || haJob != null) setDark(darkSwitch.check(System.currentTimeMillis())) }
     private var listenThread: Thread? = null
     @Volatile private var listening = false
     private var lastTrigger = 0L
 
     private val lightListener = object : SensorEventListener {
-        override fun onSensorChanged(event: SensorEvent) {
-            val v = event.values[0]
-            _lux.value = v
-            val now = System.currentTimeMillis()
-            if (v <= settings.darkLux) {
-                if (darkSince == 0L) darkSince = now
-                if (!_armed.value && now - darkSince >= DARK_HOLD_MS) setArmed(true)
-            } else {
-                darkSince = 0L
-                // ちらつきで切り替わらないよう、明るさが閾値の2倍を超えたら解除
-                if (_armed.value && v > settings.darkLux * 2 + 1) setArmed(false)
+        override fun onSensorChanged(event: SensorEvent) = onLux(event.values[0])
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
+
+    /** 新しい明るさが届いた（メインスレッドで呼ぶ） */
+    private fun onLux(v: Float) {
+        _lux.value = v
+        val waiting = darkSwitch.waiting
+        setDark(darkSwitch.update(v, settings.darkLux, System.currentTimeMillis()))
+        if (darkSwitch.waiting && !waiting) {
+            main.removeCallbacks(darkRecheck)
+            main.postDelayed(darkRecheck, DARK_HOLD_MS + 100)
+        }
+    }
+
+    /**
+     * HA の照度センサーを読み続ける（タブレットに使える照度センサーが無い時用）
+     * 読めない状態が続いたら明るい扱いにして、画面が暗いまま取り残されないようにする
+     */
+    private fun startHaLux(app: Context, entity: String) {
+        haEntity = entity
+        haJob = scope.launch {
+            var fails = 0
+            while (true) {
+                val v = com.radikkoplayer.data.weather.HomeAssistant.readState(app, entity)
+                fails = if (v == null) fails + 1 else 0
+                main.post {
+                    if (haEntity != entity) return@post   // 読んでいる間に設定が変わった
+                    if (v != null) onLux(v.toFloat())
+                    else if (fails >= HA_MAX_FAILS) { _lux.value = -1f; darkSwitch.reset(); setDark(false) }
+                }
+                kotlinx.coroutines.delay(HA_POLL_MS)
             }
         }
-        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
+
+    private fun stopLux(sm: SensorManager) {
+        if (sensorRegistered) sm.unregisterListener(lightListener)
+        sensorRegistered = false
+        haJob?.cancel(); haJob = null; haEntity = ""
+        main.removeCallbacks(darkRecheck)
+        darkSwitch.reset()
+        _dark.value = false
+        _lux.value = -1f
     }
 
     /** 設定に合わせて見張りを開始／停止（設定変更時・常駐サービス起動時に呼ぶ） */
@@ -111,21 +159,29 @@ object SecurityWatch {
         settings = SecuritySettings.load(app)
         _settings.value = settings
         val sm = app.getSystemService(SensorManager::class.java)
-        if (settings.enabled && !sensorRegistered) {
+        val needSensor = settings.enabled || settings.nightClock
+        // 測る相手（タブレット／HA のどのセンサーか）が変わったら、いったん止めてやり直す
+        if (!needSensor || settings.luxEntity != haEntity) stopLux(sm)
+        if (needSensor && settings.luxEntity.isNotBlank()) {
+            if (haJob == null) startHaLux(app, settings.luxEntity)
+        } else if (needSensor && !sensorRegistered) {
             sm.getDefaultSensor(Sensor.TYPE_LIGHT)?.let {
                 sm.registerListener(lightListener, it, SensorManager.SENSOR_DELAY_NORMAL)
                 sensorRegistered = true
             } ?: Log.w(TAG, "no light sensor")
-        } else if (!settings.enabled && sensorRegistered) {
-            sm.unregisterListener(lightListener)
-            sensorRegistered = false
-            darkSince = 0L
-            _armed.value = false
         }
+        setArmed(settings.enabled && _dark.value)
         updateListening()
     }
 
+    private fun setDark(value: Boolean) {
+        if (_dark.value != value) Log.i(TAG, if (value) "room is dark" else "room is bright")
+        _dark.value = value
+        setArmed(settings.enabled && value)
+    }
+
     private fun setArmed(value: Boolean) {
+        if (_armed.value == value) return
         _armed.value = value
         Log.i(TAG, if (value) "dark -> armed" else "bright -> disarmed")
         updateListening()
@@ -256,4 +312,30 @@ object SecurityWatch {
             .build()
         runCatching { nm.notify(NOTIFY_ID, n) }
     }
+}
+
+/** 照度から「部屋が暗い」を決める。暗さが holdMs 続いたら暗い、明るさがしきい値の 2 倍を超えたら明るい（ちらつきで切り替わらないように） */
+internal class DarkSwitch(private val holdMs: Long) {
+    private var since: Long? = null
+    private var dark = false
+
+    /** 暗いが、まだ続いた時間が足りない */
+    val waiting get() = since != null && !dark
+
+    fun update(lux: Float, darkLux: Float, now: Long): Boolean {
+        if (lux <= darkLux) {
+            if (since == null) since = now
+        } else {
+            since = null
+            if (lux > darkLux * 2 + 1) dark = false
+        }
+        return check(now)
+    }
+
+    fun check(now: Long): Boolean {
+        since?.let { if (now - it >= holdMs) dark = true }
+        return dark
+    }
+
+    fun reset() { since = null; dark = false }
 }

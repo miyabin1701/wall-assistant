@@ -185,6 +185,9 @@ fun HomeAssistantSettingsPane(onUserInteraction: () -> Unit) {
         ) { Text("保存") }
 
         Divider(color = Color(0x33FFFFFF))
+        com.radikkoplayer.security.NightClockSettings(onUserInteraction)
+
+        Divider(color = Color(0x33FFFFFF))
         AppVersionInfo()
     }
 }

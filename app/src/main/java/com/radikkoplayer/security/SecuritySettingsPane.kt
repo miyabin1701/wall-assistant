@@ -262,6 +262,9 @@ private const val REVEAL_MS = 60_000L
 /** 警報中に解除の入力を出すための長押し時間 */
 private const val HOLD_MS = 3_000L
 
+/** 暗い時計で雨雲を出す間の、画面の明るさの下限 */
+private const val RADAR_MIN_BRIGHTNESS = 0.04f
+
 /**
  * タブレットの場所を悟られないための暗い時計（どの画面よりも上に出す）
  * ただの置き時計に見えるよう、時刻と日付だけを暗く表示する。警報中も見た目は変えない
@@ -285,15 +288,25 @@ fun SecurityAlarmOverlay() {
         revealed = false
     }
     val preview by SecurityWatch.preview.collectAsState()
-    val black = alarm || preview || (s.enabled && s.darkScreen && armed && !inCall && !revealed)
+    val dark by SecurityWatch.dark.collectAsState()
+    val guard = s.enabled && s.darkScreen && armed
+    val black = alarm || preview || (guard && !inCall && !revealed)
+    // 防犯を使わない「暗い部屋での表示」は、画面はそのままで明るさだけ下げる
+    val dimPreview by SecurityWatch.dimPreview.collectAsState()
+    val dimOnly = !black && (dimPreview || (s.nightClock && dark && !inCall && !revealed))
+    LaunchedEffect(dimOnly) { SecurityWatch.dimmed.value = dimOnly }
+    // 雨雲レーダーは地図だけ暗い色にする。その分、出している間は画面を少し明るくして雨雲の色を見やすくする
+    val radarShown by SecurityWatch.radarShown.collectAsState()
+    val level = s.nightBrightness.coerceIn(0f, 1f)
+        .let { if (dimOnly && radarShown) (it * 3).coerceIn(RADAR_MIN_BRIGHTNESS, 1f) else it }
 
     // 画面の明るさをこのアプリの間だけ最低にする（システムの明るさ設定は変えない）
     val activity = LocalContext.current as? Activity
-    DisposableEffect(black, activity, s.nightBrightness) {
+    DisposableEffect(black || dimOnly, activity, level) {
         fun setBrightness(v: Float) {
             activity?.window?.let { w -> w.attributes = w.attributes.apply { screenBrightness = v } }
         }
-        setBrightness(if (black) s.nightBrightness.coerceIn(0f, 1f) else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
+        setBrightness(if (black || dimOnly) level else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
         onDispose { setBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) }
     }
     if (!black) return
@@ -399,5 +412,48 @@ private fun NightClockFace() {
         Text(timeFmt.format(Date(now)), fontSize = 250.sp, color = Color(0xFFDDDDDD))
         Spacer(Modifier.height(16.dp))
         Text(dateFmt.format(Date(now)), fontSize = 64.sp, color = Color(0xFFAAAAAA))
+    }
+}
+
+/** 明るさを測る物を選ぶ: このタブレットか、HA の照度センサー（照度センサーが無い・アプリから読めないタブレット用） */
+@Composable
+private fun LuxSourcePicker(entity: String, onSelect: (String) -> Unit) {
+    val context = LocalContext.current
+    var sensors by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    LaunchedEffect(Unit) { sensors = HomeAssistant.listLuxSensors(context).getOrDefault(emptyList()) }
+    // HA に届かない時も、今選んでいる物は出しておく
+    val choices = listOf("" to "このタブレット") + sensors +
+        (if (entity.isNotBlank() && sensors.none { it.first == entity }) listOf(entity to entity) else emptyList())
+    Text("明るさを測る物", color = Color.White, fontSize = 18.sp)
+    choices.forEach { (id, name) ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected = id == entity, onClick = { onSelect(id) })
+            Text(if (id.isBlank()) name else "$name（$id）", color = Color.White, fontSize = 16.sp)
+        }
+    }
+    Text("タブレットの明るさが「--」のままの機種では、Home Assistant の照度センサーを選んでください。", color = Color.Gray, fontSize = 14.sp)
+}
+
+/** 部屋が暗い間は、画面を暗くする設定（防犯とは別に使える。明るさの値は防犯と共通） */
+@Composable
+fun NightClockSettings(onUserInteraction: () -> Unit) {
+    val context = LocalContext.current
+    var s by remember { mutableStateOf(SecuritySettings.load(context)) }
+    val lux by SecurityWatch.lux.collectAsState()
+    fun update(n: SecuritySettings) { onUserInteraction(); s = n; SecuritySettings.save(context, n); SecurityWatch.apply(context) }
+
+    Text("暗い部屋での表示", color = Color(0xFFFFCC99), fontSize = 26.sp)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Switch(checked = s.nightClock, onCheckedChange = { update(s.copy(nightClock = it)) })
+        Text(if (s.nightClock) "部屋が暗い間は、画面を暗くする" else "使わない（部屋が暗くても画面はそのまま）", color = Color.White, fontSize = 18.sp)
+    }
+    if (s.nightClock) {
+        LuxSourcePicker(s.luxEntity) { update(s.copy(luxEntity = it)) }
+        LabeledSlider("暗いとみなす明るさ", s.darkLux, 0f..50f, "%.0f lx 以下".format(s.darkLux)) { update(s.copy(darkLux = it)) }
+        LabeledSlider("暗い時の画面の明るさ", s.nightBrightness * 100, 0f..30f, "%.0f%%".format(s.nightBrightness * 100)) { update(s.copy(nightBrightness = it / 100)) }
+        Button(onClick = { onUserInteraction(); SecurityWatch.previewDim() },
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF443B4F))) { Text("20秒試す") }
+        Text("今の明るさ: ${if (lux < 0) "--" else "%.0f lx".format(lux)}　暗さが30秒続くと切り替わり、明るくなると戻ります。触ると1分だけ普通の明るさに戻ります。着信・通話中は普通の明るさです。",
+            color = Color.Gray, fontSize = 14.sp)
     }
 }

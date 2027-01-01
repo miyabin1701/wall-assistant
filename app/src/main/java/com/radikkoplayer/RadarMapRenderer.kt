@@ -104,6 +104,11 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 /** detail = true で県内程度の詳細（RadarCache.DETAIL_ZOOM）、false で広域（RadarCache.zoomLevel） */
 @Composable
 fun RadarMapRenderer(detail: Boolean = false) {
+    val night by com.radikkoplayer.security.SecurityWatch.dimmed.collectAsState()   // 部屋が暗い間は地図を暗い色にする
+    DisposableEffect(Unit) {
+        com.radikkoplayer.security.SecurityWatch.radarShown.value = true
+        onDispose { com.radikkoplayer.security.SecurityWatch.radarShown.value = false }
+    }
     val context = LocalContext.current  // ← これを追加！
     var screenWidthPx = 0
     var screenHeightPx = 0
@@ -160,15 +165,19 @@ fun RadarMapRenderer(detail: Boolean = false) {
 */
     // 遠景は、表示されるたびに過去1時間の雨雲を1回だけ動画のように流してから、最新の画像に戻る
     var anim by remember { mutableStateOf<Pair<Bitmap, String>?>(null) }
-    if (!detail) LaunchedEffect(Unit) { playRainHistory { anim = it } }
+    if (!detail) LaunchedEffect(night) { playRainHistory(night) { anim = it } }
 
     androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxSize()) {
     // 更新されたら描き直す。詳細がまだ出来ていなければ広域を出す
     val current = (if (detail) RadarCache.detailBitmapState.value else null) ?: RadarCache.bitmapState.value
     val attribution = anim?.let { "${it.second} の雨雲　${JmaNowcastTiles.ATTRIBUTION}" }
         ?: if (detail && RadarCache.detailBitmapState.value != null) RadarCache.detailAttribution else RadarCache.attribution
+    val nightBitmap = if (!night) null
+        else if (detail && RadarCache.detailBitmapState.value != null) RadarCache.nightDetailBitmapState.value
+        else RadarCache.nightBitmapState.value
     Canvas(modifier = Modifier.fillMaxSize()) {
-        anim?.let { (frame, _) ->
+        // 動画のコマか、暗い部屋用の画像（どちらも画面の大きさ）
+        (anim?.first ?: nightBitmap)?.let { frame ->
             drawIntoCanvas { canvas ->
                 canvas.nativeCanvas.drawBitmap(frame, null, Rect(0, 0, screenWidthPx, screenHeightPx), null)
             }
@@ -203,11 +212,11 @@ fun RadarMapRenderer(detail: Boolean = false) {
             androidx.compose.material3.Text(
                 listOf(attribution, MAP_ATTRIBUTION).filter { it.isNotEmpty() }.joinToString("\n"),
                 textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                color = androidx.compose.ui.graphics.Color(0xFF333333),
+                color = androidx.compose.ui.graphics.Color(if (night) 0xFFAAAAAA else 0xFF333333),
                 fontSize = androidx.compose.ui.unit.TextUnit(13f, androidx.compose.ui.unit.TextUnitType.Sp),
                 modifier = Modifier
                     .align(androidx.compose.ui.Alignment.BottomEnd)
-                    .background(androidx.compose.ui.graphics.Color(0xB3FFFFFF))
+                    .background(androidx.compose.ui.graphics.Color(if (night) 0x99000000 else 0xB3FFFFFF))
                     .padding(horizontal = 6.dp, vertical = 2.dp)
             )
         }
@@ -299,14 +308,15 @@ private const val RAIN_ANIM_TOTAL_MS = 7_000L
  * 残っている過去のコマ（直近1時間）を古い順に1回流す。2コマ未満、または画面に雨雲が無い時は何もしない
  * 地図は雨雲を重ねる前のもの（RadarCache.farBase）を使い、2枚の画像を交互に描き換える
  */
-private suspend fun playRainHistory(show: (Pair<Bitmap, String>?) -> Unit) {
+private suspend fun playRainHistory(night: Boolean, show: (Pair<Bitmap, String>?) -> Unit) {
     if (!RadarCache.hasRain) return
     val base = RadarCache.farBase ?: return
     val tiles = RadarCache.farRainTiles
     val zoom = RadarCache.farJmaZoom
     val frames = withContext(Dispatchers.IO) { JmaNowcastTiles.historyFrames() }
     if (frames.size < 2 || tiles.isEmpty()) return
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { alpha = (255 * 0.6f).toInt() }   // 合成時と同じ濃さ
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { alpha = if (night) 255 else (255 * 0.6f).toInt() }   // 合成時と同じ濃さ
+    val basePaint = if (night) nightMapPaint() else null
     val buffers = Array(2) { Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888) }
     val stepMs = (RAIN_ANIM_TOTAL_MS / frames.size).coerceIn(300L, 800L)
     try {
@@ -315,7 +325,7 @@ private suspend fun playRainHistory(show: (Pair<Bitmap, String>?) -> Unit) {
             val bmp = buffers[i % 2]
             withContext(Dispatchers.Default) {
                 val c = Canvas(bmp)
-                c.drawBitmap(base, 0f, 0f, null)
+                c.drawBitmap(base, 0f, 0f, basePaint)
                 for ((xy, rect) in tiles) {
                     val tile = JmaNowcastTiles.historyTile(validtime, zoom, xy.first, xy.second) ?: continue
                     c.drawBitmap(tile, null, rect, paint)
@@ -329,6 +339,31 @@ private suspend fun playRainHistory(show: (Pair<Bitmap, String>?) -> Unit) {
     } finally {
         show(null)
     }
+}
+
+/** 暗い部屋での地図の濃さ（元の明るさに掛ける） */
+private const val NIGHT_MAP_LEVEL = 0.4f
+
+/** 暗い部屋用に、地図を暗い灰色にする（雨雲の色だけが目立つように） */
+private fun nightMapPaint() = Paint().apply {
+    val m = android.graphics.ColorMatrix().apply { setSaturation(0f) }
+    m.postConcat(android.graphics.ColorMatrix().apply { setScale(NIGHT_MAP_LEVEL, NIGHT_MAP_LEVEL, NIGHT_MAP_LEVEL, 1f) })
+    colorFilter = android.graphics.ColorMatrixColorFilter(m)
+}
+
+/**
+ * 暗い部屋用の1画素。雨雲を 60% で重ねる前（before）と後（after）から、雨雲の元の色を戻す。
+ * 雨雲の無い所（before と同じ）は 0（透明）
+ */
+internal fun rainColor(before: Int, after: Int): Int {
+    if (before == after) return 0
+    var out = 0xFF shl 24
+    for (shift in intArrayOf(16, 8, 0)) {
+        val b = (before shr shift) and 0xFF
+        val a = (after shr shift) and 0xFF
+        out = out or (((a - 0.4f * b) / 0.6f + 0.5f).toInt().coerceIn(0, 255) shl shift)
+    }
+    return out
 }
 
 /** 十字線（全画面貫通） */
@@ -846,7 +881,8 @@ private suspend fun composeRadarBitmap(
     val visH = screenHeight.coerceIn(1, height)
     val visL = (width / 2 - visW / 2).coerceIn(0, width - visW)
     val visT = (height / 2 - visH / 2).coerceIn(0, height - visH)
-    val before = if (judgeRain) IntArray(visW * visH).also { bitmap.getPixels(it, 0, visW, visL, visT, visW, visH) } else null
+    val nightOn = com.radikkoplayer.security.SecurityWatch.currentSettings.value.nightClock
+    val before = if (judgeRain || nightOn) IntArray(visW * visH).also { bitmap.getPixels(it, 0, visW, visL, visT, visW, visH) } else null
     // 遠景は、雨雲を重ねる前の地図（画面に映る範囲）と雨雲タイルの位置を残し、過去1時間の雨雲の動画に使う
     val farBase = if (farView) Bitmap.createBitmap(bitmap, visL, visT, visW, visH) else null
     val placements = if (farView) mutableListOf<Pair<Pair<Int, Int>, RectF>>() else null
@@ -863,7 +899,22 @@ private suspend fun composeRadarBitmap(
         val after = IntArray(visW * visH).also { bitmap.getPixels(it, 0, visW, visL, visT, visW, visH) }
         var rainPixels = 0
         for (i in before.indices) if (before[i] != after[i]) rainPixels++
-        RadarCache.hasRain = rainPixels >= RAIN_MIN_PIXELS
+        if (judgeRain) RadarCache.hasRain = rainPixels >= RAIN_MIN_PIXELS
+        // 暗い部屋での表示を使う時だけ、地図を暗くして雨雲の色を残した画像も作る
+        val nightBmp = if (nightOn) {
+            val base = Bitmap.createBitmap(before, visW, visH, Bitmap.Config.ARGB_8888)
+            for (i in before.indices) after[i] = rainColor(before[i], after[i])
+            val rain = Bitmap.createBitmap(after, visW, visH, Bitmap.Config.ARGB_8888)
+            Bitmap.createBitmap(visW, visH, Bitmap.Config.ARGB_8888).also {
+                val c = Canvas(it)
+                c.drawBitmap(base, 0f, 0f, nightMapPaint())
+                base.recycle()
+                c.drawBitmap(rain, 0f, 0f, null)
+                rain.recycle()
+                drawCrossLines(c, visW, visH)
+            }
+        } else null
+        if (farView) RadarCache.nightBitmap = nightBmp else RadarCache.nightDetailBitmap = nightBmp
         Log.i("RadarRain", "rain pixels in view=$rainPixels -> hasRain=${RadarCache.hasRain}")
     }
     drawCrossLines(canvas, width, height)
@@ -884,6 +935,13 @@ object RadarCache {
         set(value) { field = value; detailBitmapState.value = value }
     val detailBitmapState = androidx.compose.runtime.mutableStateOf<Bitmap?>(null)
     @Volatile var detailAttribution: String = ""
+    // 暗い部屋用の広域（地図だけ暗く、雨雲は元の色。画面の大きさ）
+    @Volatile var nightBitmap: Bitmap? = null
+        set(value) { field = value; nightBitmapState.value = value }
+    val nightBitmapState = androidx.compose.runtime.mutableStateOf<Bitmap?>(null)
+    @Volatile var nightDetailBitmap: Bitmap? = null
+        set(value) { field = value; nightDetailBitmapState.value = value }
+    val nightDetailBitmapState = androidx.compose.runtime.mutableStateOf<Bitmap?>(null)
     /** 直近の合成で地図タイルが欠けていた（裏でダウンロード中）。少し後に作り直す */
     @Volatile var mapIncomplete: Boolean = false
     @Volatile var mapRetries: Int = 0

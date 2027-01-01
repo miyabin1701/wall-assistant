@@ -239,6 +239,23 @@ object HomeAssistant {
             }
         }
 
+    /** 照度センサーの一覧: entity_id → 表示名。単位や種類が付いていない機器もあるので、名前でも拾う */
+    suspend fun listLuxSensors(context: Context): Result<List<Pair<String, String>>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cfg = load(context)
+            val arr = JSONArray(get(cfg.url, cfg.token, "/api/states"))
+            (0 until arr.length()).map { arr.getJSONObject(it) }
+                .filter { it.getString("entity_id").startsWith("sensor.") && it.optString("state").toDoubleOrNull() != null }
+                .filter {
+                    val attr = it.optJSONObject("attributes")
+                    attr?.optString("device_class") == "illuminance" || attr?.optString("unit_of_measurement") == "lx" ||
+                        Regex("(_light|_lux|illuminance)$").containsMatchIn(it.getString("entity_id"))
+                }
+                .map { it.getString("entity_id") to (it.optJSONObject("attributes")?.optString("friendly_name")?.ifBlank { null } ?: it.getString("entity_id")) }
+                .sortedBy { it.second }
+        }
+    }
+
     /** センサーの数値を読む（読めなければ null）。呼び出し側で IO スレッドにすること */
     fun readState(context: Context, entity: String): Double? = readNumber(load(context), entity)
 
